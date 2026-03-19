@@ -254,6 +254,8 @@ module Integer = struct
   let legendre a modulus = Z.legendre (to_z a) (to_z modulus)
 end
 
+type arithmetic_error = Overflow | Underflow | Division_by_zero [@@deriving eq]
+
 (** Helper functor to create pairs of signed and unsigned types for a given bit width, together with conversion
     functions via two's complement. *)
 module TwosComplement (B : sig
@@ -360,6 +362,17 @@ struct
         (* Uint decoding checks that the encoding was canonical, so there is no need to check again. *)
         let$ uint = Uint.of_rlp rlp in
         of_uint_opt uint )
+
+    module Checked = struct
+      let lift_2_or error op x y =
+        match of_z_opt (op (to_z x) (to_z y)) with Some r -> Ok r | None -> Error error
+
+      let ( + ) = lift_2_or Overflow Z.( + )
+      let ( - ) = lift_2_or Underflow Z.( - )
+      let ( * ) = lift_2_or Overflow Z.( * )
+
+      let ( / ) x y = if y = zero then Error Division_by_zero else Ok (x / y)
+    end
   end
 end
 
