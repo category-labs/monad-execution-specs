@@ -136,3 +136,62 @@ module Constants = struct
   (** Maximum size in bytes of the initcode for contract creation. *)
   let max_init_code_size = 2 * max_code_size
 end
+
+(** Monad accounts share the Ethereum account type.
+    Storage commitment can be different depending on the revision (MONAD_TEN uses MIP-8). *)
+module Account = struct
+  open Byte_string
+  include Ethereum.Account
+
+  let storage_root (storage : B32.t B32.Map.t) =
+    (* Unlike in the Yellow Paper, accounts contain their entire storage. The relationship in YP (7) is used
+       here in reverse to calculate the storage root from the storage KV pairs. *)
+    let mpt =
+      storage
+      |> B32.Map.to_seq
+      |> Seq.map (fun (k, v) ->
+          (* YP (8), YP (9) *)
+          let k = B32.to_bytes (Crypto.keccak_256 (B32.to_bytes k)) in
+          let v = Rlp.encode U256.(to_rlp (of_repr v)) in
+          (k, v) )
+      |> Mpt.of_seq
+    in
+    mpt.root_hash
+
+  let to_rlp_with_storage_root storage_root {nonce; balance; code; _} =
+    let code_hash = Crypto.keccak_256 code in
+    Rlp.List [U64.to_rlp nonce; U256.to_rlp balance; Rlp.of_bytes32 storage_root; Rlp.of_bytes32 code_hash]
+
+  (** [page_storage_root storage] computes the MIP-8 storage root of the account storage [storage].
+      MPT commits to [(page_index_i, page_commit(page_i))] pairs, where [page_commit] is the ISMC page
+      commitment. *)
+  let page_storage_root (storage : B32.t B32.Map.t) =
+    let pages =
+      B32.Map.fold
+        (fun slot value pages ->
+          if B32.(value = zeros) then pages
+          else
+            let entry = (Ismc.Page.offset_of_slot slot, value) in
+            U256.Map.update (Ismc.Page.index_of_slot slot)
+              (fun entries -> Some (entry :: Option.value entries ~default:[]))
+              pages )
+        storage U256.Map.empty
+    in
+    let mpt =
+      U256.Map.to_seq pages
+      |> Seq.map (fun (index, entries) ->
+          let k = B32.to_bytes (Crypto.keccak_256 (B32.to_bytes (U256.to_repr index))) in
+          let v = Rlp.encode (Rlp.of_bytes32 (Ismc.page_commitment entries)) in
+          (k, v) )
+      |> Mpt.of_seq
+    in
+    mpt.root_hash
+
+  (** [to_rlp revision acc] returns the RLP encoding of the account [acc], with the storage commitment scheme
+      selected by [revision]. *)
+  let to_rlp (revision : Revision.active) (acc : t) =
+    let storage_root =
+      match revision with `Nine -> storage_root acc.storage | `Ten -> page_storage_root acc.storage
+    in
+    to_rlp_with_storage_root storage_root acc
+end
