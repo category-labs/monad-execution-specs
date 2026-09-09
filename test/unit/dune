@@ -19,3 +19,13 @@
  (name host)
  (modules host)
  (libraries monad_lib test_utils alcotest))
+
+(test
+ (name blake3)
+ (modules blake3)
+ (libraries monad_lib test_utils alcotest))
+
+(test
+ (name ismc)
+ (modules ismc)
+ (libraries monad_lib test_utils alcotest))

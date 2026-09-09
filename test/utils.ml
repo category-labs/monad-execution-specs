@@ -214,6 +214,23 @@ module Make (P : PARAMS) = struct
         ; code
         ; memory_capacity = Uint.to_uint32 Evm.Vm.Memory.max_memory_usage } )
 
+  let with_storage (slots : (U256.t * U256.t) list) =
+    let storage =
+      slots |> List.map (fun (k, v) -> (U256.to_repr k, U256.to_repr v)) |> List.to_seq |> B32.Map.of_seq
+    in
+    let account = {Chain.Ethereum.Account.empty with nonce = U64.one; storage} in
+    let world_state =
+      { State.WorldState.empty with
+        accounts = Chain.Ethereum.Address.Map.singleton Chain.Ethereum.Address.zero account }
+    in
+    fun (state : State.TransactionState.t) -> {state with initial_world_state = world_state; world_state}
+
+  (** [with_code addr code state] deploys [code] at address [addr] in [state]. *)
+  let with_code addr code (state : State.TransactionState.t) =
+    let open State in
+    let open Lens.Infix in
+    state.^$(TransactionState.account ~keep_empty:true addr |-- Account.TLens.code) <- (fun _ -> code)
+
   let expect_stack expected_stack =
     let open Evm.Vm.M in
     let$ stack = !Evm.Vm.MachineState.stack in

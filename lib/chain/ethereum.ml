@@ -726,25 +726,4 @@ module Account = struct
   (** [is_smart_contract acc] returns [true] when the account [acc] has non-empty code that does not correspond
       to an EIP-7702 delegation. *)
   let is_smart_contract {code; _} = Bytes.(code <> empty) && not (Delegation.is_valid_delegation code)
-
-  (** [to_rlp acc] returns the RLP encoding of the account [acc]. This involves computing the storage
-      root of the account, which is potentially very expensive. *)
-  let to_rlp {nonce; balance; storage; code} =
-    let storage_root =
-      (* Unlike in the Yellow Paper, accounts contain their entire storage. The relationship in YP (7) is
-         used here in reverse to calculate the storage root from the storage KV pairs. *)
-      let mpt =
-        storage
-        |> B32.Map.to_seq
-        |> Seq.map (fun (k, v) ->
-            (* YP (8), YP (9) *)
-            let k = B32.to_bytes (Crypto.keccak_256 (B32.to_bytes k)) in
-            let v = Rlp.encode U256.(to_rlp (of_repr v)) in
-            (k, v) )
-        |> Mpt.of_seq
-      in
-      mpt.root_hash
-    in
-    let code_hash = Crypto.keccak_256 code in
-    Rlp.List [U64.to_rlp nonce; U256.to_rlp balance; Rlp.of_bytes32 storage_root; Rlp.of_bytes32 code_hash]
 end
