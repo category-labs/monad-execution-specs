@@ -197,8 +197,7 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
           let failure : Evmc.Result.StatusCode.t option =
             if contract_length > 0 && Char.equal contract_code.[0] '\xef' then
               Some Contract_validation_failure
-            else if contract_length > Chain.Monad.Constants.max_code_size then
-              Some Contract_validation_failure
+            else if contract_length > Chain.Monad.Constants.max_code_size then Some Out_of_gas
             else if Gas.(of_uint64 result.gas_left < contract_code_gas) then Some Out_of_gas
             else None
           in
@@ -238,7 +237,10 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
       | Some _t when Evmc.Result.StatusCode.is_success result.status_code ->
           (* Check reserve balance condition. Monad §6 Algorithm 2. *)
           let$ reserve_dipped = Reserve_balance.dipped_into_reserve ChainParams.revision in
-          return (if reserve_dipped then {result with status_code = Revert; gas_refund = 0L} else result)
+          return
+            ( if reserve_dipped then
+                {result with status_code = Monad_reserve_balance_violation; gas_refund = 0L}
+              else result )
       | Some _ | None -> return result
     in
     (* YP (115), YP (116), failure cases. YP (117) is implicitly covered by result.status_code. *)
