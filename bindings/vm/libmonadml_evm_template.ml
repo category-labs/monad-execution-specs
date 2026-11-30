@@ -50,6 +50,7 @@ module Stubs (I : Common.INTERNAL) = struct
     let get_transient_storage = host_fn get_transient_storage_fn get_transient_storage
     let set_transient_storage = host_fn set_transient_storage_fn set_transient_storage
     let update_page = host_fn update_page_fn update_page
+    let access_code = host_fn access_code_fn access_code
   end
 
   (* Unpack a C host vtable into an Evmc.Host implementation. *)
@@ -145,6 +146,10 @@ module Stubs (I : Common.INTERNAL) = struct
     let access_storage : Address.t -> B32.t -> [`Warm | `Cold] st =
       let f = bind Host_fns.access_storage in
       fun acc k -> return (f (addr_in acc) (b32_in k))
+
+    let access_code : B32.t -> [`Warm | `Cold] st =
+      let f = bind Host_fns.access_code in
+      fun hash -> return (f (b32_in hash))
 
     let get_transient_storage : Address.t -> B32.t -> B32.t st =
       let f = bind Host_fns.get_transient_storage in

@@ -315,6 +315,9 @@ module Types (F : Ctypes.TYPE) = struct
     let access_storage_fn =
       ptr Host_context.repr @-> ptr Address.repr @-> ptr Bytes32.repr @-> returning access_status
 
+    (** evmc_access_code_fn (Monad MIP-20) *)
+    let access_code_fn = ptr Host_context.repr @-> ptr Bytes32.repr @-> returning access_status
+
     (** evmc_call_fn *)
     let call_fn = ptr Host_context.repr @-> ptr Message.repr @-> returning Result.repr
 
@@ -347,6 +350,7 @@ module Types (F : Ctypes.TYPE) = struct
     let get_transient_storage = field repr "get_transient_storage" (static_funptr get_transient_storage_fn)
     let set_transient_storage = field repr "set_transient_storage" (static_funptr set_transient_storage_fn)
     let update_page = field repr "update_page" (static_funptr update_page_fn)
+    let access_code = field repr "access_code" (static_funptr access_code_fn)
     let () = seal repr
   end
 

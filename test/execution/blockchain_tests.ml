@@ -37,7 +37,9 @@ let enabled_revisions_for_test : Test_entry.t -> Chain.Monad.Revision.active lis
     if String.Set.mem name disabled_tests then []
     else
       Test_entry.Map.find_opt (name, idx) enabled_revisions_map
-      |> Option.value ~default:Chain.Monad.Revision.all_active_revisions
+      (* External fixtures run only at MONAD_TEN: MIP-20 changes MONAD_NEXT gas costs, which they do not
+         reflect. *)
+      |> Option.value ~default:[`Ten]
 
 let drop_test_folder_prefix =
   let prefix = blockchain_tests_folder ^ "/" in
