@@ -85,6 +85,7 @@ type t =
   | Swap of int
   (* 0xAX *)
   | Log of int
+  | Extension  (** MIP-7 *)
   (* 0xFX *)
   | Create
   | Call
@@ -176,6 +177,7 @@ let of_byte = function
   | '\x80' .. '\x8f' as opcode -> Dup (Char.code opcode - 0x80 + 1)
   | '\x90' .. '\x9f' as opcode -> Swap (Char.code opcode - 0x90 + 1)
   | '\xa0' .. '\xa4' as opcode -> Log (Char.code opcode - 0xa0)
+  | '\xae' -> Extension
   | '\xf0' -> Create
   | '\xf1' -> Call
   | '\xf2' -> Callcode
@@ -270,6 +272,7 @@ let info = function
   | Dup i -> {opcode = Dup i; byte = Char.chr (0x80 + i - 1); name = Format.sprintf "Dup%d" i}
   | Swap i -> {opcode = Swap i; byte = Char.chr (0x90 + i - 1); name = Format.sprintf "Swap%d" i}
   | Log i -> {opcode = Log i; byte = Char.chr (0xa0 + i); name = Format.sprintf "Log%d" i}
+  | Extension -> {opcode = Extension; byte = '\xae'; name = "Extension"}
   | Create -> {opcode = Create; byte = '\xf0'; name = "Create"}
   | Call -> {opcode = Call; byte = '\xf1'; name = "Call"}
   | Callcode -> {opcode = Callcode; byte = '\xf2'; name = "Callcode"}

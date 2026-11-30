@@ -487,6 +487,23 @@ struct
     (* Designated invalid opcode 0xfe *)
     let invalid : opcode_impl = fail Invalid_instruction
 
+    (** MIP-7: [extension_opcode selector] is the implementation of the extended opcode [0xAE selector], or
+        [None] if no MIP assigns a meaning to [selector]. Implementations of extended opcodes are responsible
+        for advancing the PC past the selector byte and any immediate arguments. *)
+    let extension_opcode (_selector : char) : opcode_impl option = None
+
+    (** MIP-7: [EXTENSION] is followed by a 1-byte selector. A trailing [EXTENSION] byte, or a selector that
+        is [JUMPDEST] or [PUSHx], halts exceptionally. An extended opcode whose selector has no assigned
+        meaning behaves as [INVALID]. [EXTENSION] does not affect JUMPDEST analysis. *)
+    let extension : opcode_impl =
+      let$ pc = !pc in
+      match U256.(to_int_opt (pc + one)) with
+      | Some i when i < Bytes.length execution_environment.bytecode -> (
+        match execution_environment.bytecode.[i] with
+        | '\x5b' | '\x60' .. '\x7f' -> fail Undefined_instruction
+        | selector -> ( match extension_opcode selector with Some impl -> impl | None -> invalid ) )
+      | _ -> fail Undefined_instruction
+
     let stop =
       let$ () = debug_tstore_stack false in
 
@@ -1961,6 +1978,7 @@ struct
         | Swap i -> swap i
         (* System *)
         | Log i -> log i
+        | Extension -> ( match Params.revision with `Ten -> undefined | `Next -> extension )
         | Create -> create
         | Call -> call
         | Callcode -> callcode
