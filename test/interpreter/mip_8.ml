@@ -1,7 +1,6 @@
 open Alcotest
 open Test_utils
 open Test_utils.Utils
-open Lens.Infix
 
 open Monad_lib
 open Monad_lib.Numeric
