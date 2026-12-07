@@ -1,4 +1,9 @@
 (env
+ (dev
+  (flags
+   (:standard %{dune-warnings})))
  (release
+  (flags
+   (:standard %{dune-warnings} -warn-error -a))
   (ocamlopt_flags
    (:standard -O3))))
