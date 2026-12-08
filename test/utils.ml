@@ -216,7 +216,7 @@ module Make (P : PARAMS) = struct
 
   let with_storage (slots : (U256.t * U256.t) list) =
     let storage =
-      slots |> List.map (fun (k, v) -> (U256.to_repr k, U256.to_repr v)) |> List.to_seq |> B32.Map.of_seq
+      slots |> List.map (fun (k, v) -> (U256.to_repr k, U256.to_repr v)) |> List.to_seq |> Storage.of_seq
     in
     let account = {Chain.Ethereum.Account.empty with nonce = U64.one; storage} in
     let world_state =

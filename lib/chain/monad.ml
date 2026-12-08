@@ -143,12 +143,12 @@ module Account = struct
   open Byte_string
   include Ethereum.Account
 
-  let storage_root (storage : B32.t B32.Map.t) =
+  let storage_root (storage : Ethereum.Storage.t) =
     (* Unlike in the Yellow Paper, accounts contain their entire storage. The relationship in YP (7) is used
        here in reverse to calculate the storage root from the storage KV pairs. *)
     let mpt =
       storage
-      |> B32.Map.to_seq
+      |> Ethereum.Storage.to_seq
       |> Seq.map (fun (k, v) ->
           (* YP (8), YP (9) *)
           let k = B32.to_bytes (Crypto.keccak_256 (B32.to_bytes k)) in
@@ -165,17 +165,17 @@ module Account = struct
   (** [page_storage_root storage] computes the MIP-8 storage root of the account storage [storage].
       MPT commits to [(page_index_i, page_commit(page_i))] pairs, where [page_commit] is the ISMC page
       commitment. *)
-  let page_storage_root (storage : B32.t B32.Map.t) =
+  let page_storage_root (storage : Ethereum.Storage.t) =
     let pages =
-      B32.Map.fold
-        (fun slot value pages ->
+      Seq.fold_left
+        (fun pages (slot, value) ->
           if B32.(value = zeros) then pages
           else
             let entry = (Ismc.Page.offset_of_slot slot, value) in
             U256.Map.update (Ismc.Page.index_of_slot slot)
               (fun entries -> Some (entry :: Option.value entries ~default:[]))
               pages )
-        storage U256.Map.empty
+        U256.Map.empty (Ethereum.Storage.to_seq storage)
     in
     let mpt =
       U256.Map.to_seq pages
