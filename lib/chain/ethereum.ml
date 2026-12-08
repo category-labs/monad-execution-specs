@@ -738,7 +738,7 @@ end = struct
   let add key value s = if B32.(value = zeros) then B32.Map.remove key s else B32.Map.add key value s
   let at key = Lens.{get = find key; set = add key}
 
-  let of_seq = B32.Map.of_seq
+  let of_seq entries = Seq.fold_left (fun s (key, value) -> add key value s) empty entries
   let to_seq = B32.Map.to_seq
   let keys = B32.Map.keys
 
