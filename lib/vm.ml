@@ -1279,11 +1279,7 @@ struct
 
       (* Gas *)
       let$ access = HostAPI.access_storage self (U256.to_repr key) in
-      let sload_cost =
-        match Params.revision with
-        | `Nine -> ( Gas.(function `Warm -> warm_access_cost | `Cold -> cold_sload_cost) )
-        | `Ten -> ( Gas.(function `Warm -> page_base_cost | `Cold -> page_base_cost + page_load_cost) )
-      in
+      let sload_cost = Gas.(function `Warm -> page_base_cost | `Cold -> page_base_cost + page_load_cost) in
       let$ () = spend (sload_cost access) in
 
       (* Operation *)
@@ -1296,44 +1292,16 @@ struct
     let sstore_impl key value =
       let$ access = HostAPI.access_storage self key in
       let$ storage_status = HostAPI.set_storage self key value in
-      match Params.revision with
-      | `Nine ->
-          let access_gas = Gas.(match access with `Warm -> zero | `Cold -> cold_sload_cost) in
-          let update_gas =
-            match storage_status with
-            | Added -> Gas.sset_cost
-            | Deleted | Modified -> Gas.sreset_cost
-            | _ -> Gas.warm_access_cost
-          in
-          let$ () = spend Gas.(access_gas + update_gas) in
+      let$ page_status = HostAPI.update_page self key storage_status in
 
-          (* The refund here can be negative as we may be undoing a previous positive refund *)
-          let refund =
-            Integer.(
-              match storage_status with
-              | Deleted | ModifiedDeleted -> Gas.(as_signed sclear_refund)
-              | DeletedAdded -> zero - Gas.(as_signed sclear_refund)
-              | DeletedRestored ->
-                  Gas.(as_signed sreset_cost)
-                  - Gas.(as_signed warm_access_cost)
-                  - Gas.(as_signed sclear_refund)
-              | AddedDeleted -> Gas.(as_signed sset_cost) - Gas.(as_signed warm_access_cost)
-              | ModifiedRestored -> Gas.(as_signed sreset_cost) - Gas.(as_signed warm_access_cost)
-              | Assigned | Added | Modified -> zero )
-          in
-          (* Overall gas refund is non-negative, but we have to do signed addition here *)
-          update_field gas_refund (fun r -> Integer.(r + refund))
-      | `Ten ->
-          let$ page_status = HostAPI.update_page self key storage_status in
+      (* Page I/O cost *)
+      let load_gas = Gas.(match access with `Warm -> zero | `Cold -> page_load_cost) in
+      let write_gas = if page_status.first_page_write then Gas.page_write_cost else Gas.zero in
 
-          (* Page I/O cost *)
-          let load_gas = Gas.(match access with `Warm -> zero | `Cold -> page_load_cost) in
-          let write_gas = if page_status.first_page_write then Gas.page_write_cost else Gas.zero in
+      (* State transition cost *)
+      let growth_gas = if page_status.grew_state then Gas.page_state_growth_cost else Gas.zero in
 
-          (* State transition cost *)
-          let growth_gas = if page_status.grew_state then Gas.page_state_growth_cost else Gas.zero in
-
-          spend Gas.(page_base_cost + load_gas + write_gas + growth_gas)
+      spend Gas.(page_base_cost + load_gas + write_gas + growth_gas)
 
     let sstore =
       (* Stack *)

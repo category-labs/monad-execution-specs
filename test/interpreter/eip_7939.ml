@@ -4,11 +4,11 @@ open Numeric
 open Opcode
 open Alcotest
 
-module Nine = Test_utils.Utils.Make (Monad_nine)
+module Ten = Test_utils.Utils.Make (Monad_ten)
 
 let () =
   run "EIP-7939: Count leading zeros (CLZ) opcode"
-    [ Nine.test_cases_opcode_1 Clz
+    [ Ten.test_cases_opcode_1 Clz
         U256.
           [ ( ~@"0x0000000000000000000000000000000000000000000000000000000000000000"
             , ~@"0x0000000000000000000000000000000000000000000000000000000000000100" )
