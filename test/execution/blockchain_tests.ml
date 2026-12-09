@@ -97,10 +97,7 @@ let run_blockchain_test ((_name : string), (fixtures : Fixtures.BlockchainTest.t
   |> load_genesis_block fixtures.genesis_block_header
   |> load_preconditions fixtures.pre
   |> fun s ->
-  let genesis_revision =
-    Fixtures.BlockchainTest.header_revision fixtures.config fixtures.genesis_block_header
-  in
-  assert (B32.(State.WorldState.state_root genesis_revision s = fixtures.genesis_block_header.state_root)) ;
+  assert (B32.(State.WorldState.state_root s = fixtures.genesis_block_header.state_root)) ;
   Result.List.fold_leftM ~f:check_block_fixture s fixtures.blocks
   |> Result.map_error Test_failure.to_string
   |> expect_ok

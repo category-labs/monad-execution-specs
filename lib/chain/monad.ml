@@ -58,7 +58,7 @@ module Revision = struct
 
   (** The monad revisions supported by the current version of the spec. By design, the spec only supports
       two revisions at a time. *)
-  type active = [`Nine | `Ten]
+  type active = [`Ten | `Next]
 
   let is_active (rev : t) : active option = match rev with #active as rev -> Some rev | _ -> None
   let all_active_revisions : active list = List.filter_map is_active all_revisions
@@ -137,30 +137,10 @@ module Constants = struct
   let max_init_code_size = 2 * max_code_size
 end
 
-(** Monad accounts share the Ethereum account type.
-    Storage commitment can be different depending on the revision (MONAD_TEN uses MIP-8). *)
+(** Monad accounts share the Ethereum account type, but commit to their storage using MIP-8 page commitments. *)
 module Account = struct
   open Byte_string
   include Ethereum.Account
-
-  let storage_root (storage : Ethereum.Storage.t) =
-    (* Unlike in the Yellow Paper, accounts contain their entire storage. The relationship in YP (7) is used
-       here in reverse to calculate the storage root from the storage KV pairs. *)
-    let mpt =
-      storage
-      |> Ethereum.Storage.to_seq
-      |> Seq.map (fun (k, v) ->
-          (* YP (8), YP (9) *)
-          let k = B32.to_bytes (Crypto.keccak_256 (B32.to_bytes k)) in
-          let v = Rlp.encode U256.(to_rlp (of_repr v)) in
-          (k, v) )
-      |> Mpt.of_seq
-    in
-    mpt.root_hash
-
-  let to_rlp_with_storage_root storage_root {nonce; balance; code; _} =
-    let code_hash = Crypto.keccak_256 code in
-    Rlp.List [U64.to_rlp nonce; U256.to_rlp balance; Rlp.of_bytes32 storage_root; Rlp.of_bytes32 code_hash]
 
   (** [page_storage_root storage] computes the MIP-8 storage root of the account storage [storage].
       MPT commits to [(page_index_i, page_commit(page_i))] pairs, where [page_commit] is the ISMC page
@@ -187,11 +167,10 @@ module Account = struct
     in
     mpt.root_hash
 
-  (** [to_rlp revision acc] returns the RLP encoding of the account [acc], with the storage commitment scheme
-      selected by [revision]. *)
-  let to_rlp (revision : Revision.active) (acc : t) =
-    let storage_root =
-      match revision with `Nine -> storage_root acc.storage | `Ten -> page_storage_root acc.storage
-    in
-    to_rlp_with_storage_root storage_root acc
+  (** [to_rlp acc] returns the RLP encoding of the account [acc], committing to its storage with the
+      MIP-8 page storage root. *)
+  let to_rlp {nonce; balance; code; storage} =
+    let storage_root = page_storage_root storage in
+    let code_hash = Crypto.keccak_256 code in
+    Rlp.List [U64.to_rlp nonce; U256.to_rlp balance; Rlp.of_bytes32 storage_root; Rlp.of_bytes32 code_hash]
 end

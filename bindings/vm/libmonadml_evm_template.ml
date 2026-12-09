@@ -10,7 +10,7 @@ module Stubs (I : Common.INTERNAL) = struct
   module Chain_params : Chain.Monad.PARAMS = struct
     include Chain.Monad.Mainnet
 
-    let revision = `Nine
+    let revision = `Ten
   end
 
   (** Utility functions to read a function pointer from an EVMC host vtable and wrap it in an OCaml-level
