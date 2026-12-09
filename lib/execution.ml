@@ -23,6 +23,19 @@ module Error = struct
     | Wrong_merkle_root of {kind : [`Transactions | `Withdrawals | `State | `Receipts]; expected : B32.t}
     | Wrong_gas_used of {expected : Gas.t}
     | Wrong_logs_bloom of {expected : Bloom.t}
+    | System_transaction_not_first
+    | Unknown_system_transaction
+    | Duplicate_system_transaction
+    | System_transaction_out_of_order
+  [@@deriving to_yojson]
+
+  type invalid_system_transaction =
+    | Bad_sender of Address.t
+    | Bad_transaction_kind of Transaction.kind_tag
+    | Missing_recipient
+    | Invalid_system_contract of Address.t
+    | Non_zero_gas
+    | Execution_error
   [@@deriving to_yojson]
 
   type invalid_transaction =
@@ -36,8 +49,10 @@ module Error = struct
     | Cannot_pay_floor_gas of {floor_gas : Gas.t}
     | Cannot_pay_intrinsic_gas of {intrinsic_gas : Gas.t}
     | Empty_authorization_list
+    | System_sender_as_authority
     | Transaction_fee_below_base of {base_fee_per_gas : Gas.t}
     | Gas_above_limit
+    | System_transaction_error of invalid_system_transaction
   [@@deriving to_yojson]
 
   type t =
@@ -134,44 +149,58 @@ struct
         invalid_transaction block tx Empty_authorization_list
     | _ -> return ()
 
-  (** [process_authorization s auth] checks the EIP-7702 authorization [auth] for validity and applies
-      it to [s] if it is valid. This also bumps the emptying transaction counter for the recovered authority,
-      even if the authorization is skipped due to a failed validity check. *)
-  let process_authorization transaction_state (authorization : Transaction.Authorization.t) :
+  (** [recover_authorities tx] recovers the authorities of every EIP-7702 authorization in [tx],
+      skipping those whose authority cannot be recovered. If any of the recovered authorities is
+      equal to the Monad system sender, an error is returned. The processed authorizations are not
+      checked for EIP-7702 validity as this does not render the transaction itself invalid. *)
+  let recover_authorities (tx : Transaction.t) :
+      ((Transaction.Authorization.t * Address.t) list, Error.invalid_transaction) result =
+    let open Result in
+    List.filter_mapM
+      ~f:(fun authorization ->
+        match Transaction.Authorization.authority authorization with
+        | Some authority when Address.(authority = Chain.Monad.system_sender) ->
+            Error Error.System_sender_as_authority
+        | Some authority -> Ok (Some (authorization, authority))
+        | None -> Ok None )
+      (Transaction.authorization_list tx)
+
+  (** [process_authorization s (auth, addr)] checks the EIP-7702 authorization [auth] for validity and
+      applies it to [s] if it is valid. This also bumps the emptying transaction counter for the recovered
+      authority, even if the authorization is skipped due to a failed validity check.
+      [addr] must be the address of the corresponding authority. *)
+  let process_authorization
+      transaction_state ((authorization, authority) : Transaction.Authorization.t * Address.t) :
       TransactionState.t =
     let open TransactionState in
-    match Transaction.Authorization.authority authorization with
-    | None -> transaction_state
-    | Some authority ->
-        (* Bump the emptying transaction counter of the recovered authority. This accounts for auth_condition
-           in Monad §6 Algorithm 4.
-           Note that, unlike the updates to the authority's code and nonce, this is unconditional and takes
-           place even if the authorization is invalid. *)
-        let transaction_state = bump_emptying_transaction_counter authority transaction_state in
-        (* As per EIP-7702, invalid authorizations are skipped. *)
-        if
-          ( U256.(authorization.chain_id <> zero)
-          && Uint.(U256.to_uint authorization.chain_id <> Params.chain_id) )
-          || U64.(authorization.nonce = max_t)
-        then transaction_state
-        else
-          let transaction_state =
-            { transaction_state with
-              accessed_addresses = Address.Set.add authority transaction_state.accessed_addresses }
-          in
-          let (Account.{code; nonce; _} as authority_account) = transaction_state.^(account authority) in
-          if (Bytes.(code = empty) || Delegation.is_valid_delegation code) && U64.(authorization.nonce = nonce)
-          then
-            let code = Delegation.delegation_code authorization.address in
-            let nonce = U64.(authority_account.nonce + one) in
-            let authority_account = {authority_account with code; nonce} in
-            transaction_state
-            |> (fun s -> s.^(account authority) <- authority_account)
-            |> fun s ->
-            if not (Account.is_empty authority_account) then
-              s.^(refund) <- U256.(s.refund + of_uint_exn Gas.tx_authorization_list_refund_per_nonempty)
-            else s
-          else transaction_state
+    (* Bump the emptying transaction counter of the recovered authority. This accounts for auth_condition
+       in Monad §6 Algorithm 4.
+       Note that, unlike the updates to the authority's code and nonce, this is unconditional and takes
+       place even if the authorization is invalid. *)
+    let transaction_state = bump_emptying_transaction_counter authority transaction_state in
+    (* As per EIP-7702, invalid authorizations are skipped. *)
+    if
+      (U256.(authorization.chain_id <> zero) && Uint.(U256.to_uint authorization.chain_id <> Params.chain_id))
+      || U64.(authorization.nonce = max_t)
+    then transaction_state
+    else
+      let transaction_state =
+        { transaction_state with
+          accessed_addresses = Address.Set.add authority transaction_state.accessed_addresses }
+      in
+      let (Account.{code; nonce; _} as authority_account) = transaction_state.^(account authority) in
+      if (Bytes.(code = empty) || Delegation.is_valid_delegation code) && U64.(authorization.nonce = nonce)
+      then
+        let code = Delegation.delegation_code authorization.address in
+        let nonce = U64.(authority_account.nonce + one) in
+        let authority_account = {authority_account with code; nonce} in
+        transaction_state
+        |> (fun s -> s.^(account authority) <- authority_account)
+        |> fun s ->
+        if not (Account.is_empty authority_account) then
+          s.^(refund) <- U256.(s.refund + of_uint_exn Gas.tx_authorization_list_refund_per_nonempty)
+        else s
+      else transaction_state
 
   let recover_sender (current_block : Block.t) (tx : Transaction.t) : Address.t or_error =
     Result.(
@@ -190,7 +219,8 @@ struct
   type transaction_validation = {total_fee : U256.t; effective_gas_price : Uint.t; intrinsic_gas : Gas.t}
 
   (* YP (69) (and related EIPs) *)
-  let validate_transaction (block_state : BlockState.t) (tx : Transaction.t) (sender : Address.t) :
+  let validate_transaction
+      ?(check_gas = true) (block_state : BlockState.t) (tx : Transaction.t) (sender : Address.t) :
       transaction_validation or_error =
     Result.(
       let block = block_state.current_block in
@@ -227,7 +257,7 @@ struct
       let intrinsic_gas = Gas.tx_intrinsic_gas tx in
       let$ () =
         when_
-          Gas.(intrinsic_gas > tx_gas_limit)
+          (check_gas && Gas.(intrinsic_gas > tx_gas_limit))
           (invalid_transaction block tx (Cannot_pay_intrinsic_gas {intrinsic_gas}))
       in
 
@@ -237,7 +267,9 @@ struct
       (* EIP-7623 *)
       let floor_gas = Gas.tx_floor_gas tx in
       let$ () =
-        when_ Gas.(floor_gas > tx_gas_limit) (invalid_transaction block tx (Cannot_pay_floor_gas {floor_gas}))
+        when_
+          (check_gas && Gas.(floor_gas > tx_gas_limit))
+          (invalid_transaction block tx (Cannot_pay_floor_gas {floor_gas}))
       in
 
       let header = block.header in
@@ -265,7 +297,7 @@ struct
                Since T_f + H_f ≥ H_f, we have min(T_f + H_f, Tₘ) ≥ H_f iff Tₘ = m ≥ H_f.
          *)
         when_
-          Gas.(effective_gas_price < base_fee_per_gas)
+          (check_gas && Gas.(effective_gas_price < base_fee_per_gas))
           (invalid_transaction block tx (Transaction_fee_below_base {base_fee_per_gas}))
       in
 
@@ -291,12 +323,106 @@ struct
 
       return {total_fee; effective_gas_price; intrinsic_gas} )
 
+  let validate_monad_system_transaction (block_state : BlockState.t) (tx : Transaction.t) (sender : Address.t)
+      : unit or_error =
+    let block = block_state.current_block in
+    let invalid_system_transaction reason = invalid_transaction block tx (System_transaction_error reason) in
+    Result.(
+      let$ () =
+        (* Sanity check, but note that the only code path that calls this function is under a check that
+           sender = system_sender.*)
+        when_ Address.(sender <> Chain.Monad.system_sender) (invalid_system_transaction (Bad_sender sender))
+      in
+
+      let$ tx_impl =
+        match tx with
+        | Legacy tx -> return tx
+        | _ -> invalid_system_transaction (Bad_transaction_kind (Transaction.kind_tag tx))
+      in
+
+      let$ to_ =
+        match tx_impl.to_ with Some to_ -> return to_ | None -> invalid_system_transaction Missing_recipient
+      in
+
+      let$ () =
+        when_
+          (not Address.Set.(mem to_ Precompiles.syscall_endpoint_addresses))
+          (invalid_system_transaction (Invalid_system_contract to_))
+      in
+
+      (* System transactions must have zero gas limit. The transaction validity check skips gas checks.
+         The C++ implementation checks against a synthetic gas limit of 2_000_000 instead, so the difference
+         could be observable if there are ever system transactions with an intrinsic or floor gas cost above
+         that number, which would be considered valid by the spec but rejected by the C++ client. *)
+      let$ () =
+        when_
+          Gas.(tx_impl.gas_limit <> zero || tx_impl.gas_price <> zero)
+          (invalid_system_transaction Non_zero_gas)
+      in
+
+      (* A Monad system transaction has to satisfy the same validity checks as a regular transaction
+         except for gas checks. In particular, the check here will reject a system transaction that comes
+         from a sender with non-empty code that isn't a valid delegation. This can only diverge from the
+         C++ behavior if the Monad system sender ever has code deployed to it. *)
+      let$ _ = validate_transaction ~check_gas:false block_state tx Chain.Monad.system_sender in
+      return () )
+
+  (** Process a Monad system transaction. Note that this is different from an Ethereum system message,
+      and more closely resembles a regular EOA transaction. In particular:
+      1. The sender's nonce is incremented.
+      2. The transaction produces logs and a receipt. *)
+  let process_monad_system_transaction (block_state : BlockState.t) (tx : Transaction.t) :
+      BlockState.t or_error =
+    let open Result in
+    let sender = Chain.Monad.system_sender in
+    let$ () = validate_monad_system_transaction block_state tx sender in
+
+    (* Execute transaction. *)
+    let result, transaction_state =
+      let transaction_state = TransactionState.make block_state sender tx in
+
+      (* Irrevocable change: increment nonce. YP (73), YP (74), YP (75). *)
+      let transaction_state =
+        transaction_state.^$(TransactionState.account sender) <-
+          (fun sender_account -> {sender_account with nonce = U64.(sender_account.nonce + one)})
+      in
+
+      let transaction_state =
+        TransactionState.initialize_access_sets Params.revision tx transaction_state
+          Precompiles.precompile_addresses
+      in
+
+      let available_gas = Gas.zero in
+      let message = prepare_message sender available_gas tx block_state.world_state in
+      Host.call_from_monad_system_transaction message transaction_state
+    in
+    (* System transactions must succeed. *)
+    let$ () =
+      when_
+        (not (Evmc.Result.StatusCode.is_success result.status_code))
+        (invalid_transaction block_state.current_block tx (System_transaction_error Execution_error))
+    in
+
+    (* Propagate state changes. *)
+    let block_state = {block_state with world_state = transaction_state.world_state} in
+
+    (* Append transaction receipt. *)
+    let block_state = append_transaction_receipt block_state tx result transaction_state in
+
+    return block_state
+
   (* YP (1), YP (61), YP (185) *)
   let process_transaction (block_state : BlockState.t) (tx : Transaction.t) (sender : Address.t) :
       BlockState.t or_error =
     let open Result in
     let header = block_state.current_block.header in
     let$ {total_fee; effective_gas_price; intrinsic_gas} = validate_transaction block_state tx sender in
+
+    let$ legal_authorities =
+      match recover_authorities tx with
+      | Ok auths -> return auths
+      | Error reason -> invalid_transaction block_state.current_block tx reason
+    in
 
     (* Execute transaction. *)
     let result, transaction_state =
@@ -312,9 +438,7 @@ struct
       in
 
       (* Process EIP-7702 authorizations. *)
-      let transaction_state =
-        List.fold_left process_authorization transaction_state (Transaction.authorization_list tx)
-      in
+      let transaction_state = List.fold_left process_authorization transaction_state legal_authorities in
 
       (* Note that the access set is initialized after authorizations are processed. In particular, if the
          recipient changes delegation, it is the new delegation that is warmed up. *)
@@ -375,10 +499,12 @@ struct
 
     return block_state
 
-  let dispatch_transaction (block_state : BlockState.t) (tx : Transaction.t) : BlockState.t or_error =
+  let dispatch_transaction (block_state : BlockState.t) ((tx, sender) : Transaction.t * Address.t or_error) :
+      BlockState.t or_error =
     Result.(
-      let$ sender = recover_sender block_state.current_block tx in
-      process_transaction block_state tx sender )
+      let$ sender = sender in
+      if Address.(sender = Chain.Monad.system_sender) then process_monad_system_transaction block_state tx
+      else process_transaction block_state tx sender )
 
   (* YP (177) *)
   let process_withdrawal (block_state : BlockState.t) (wd : Withdrawal.t) : BlockState.t =
@@ -389,6 +515,68 @@ struct
         (fun balance -> U256.(balance + amount))
     in
     {block_state with withdrawals_processed = List.append block_state.withdrawals_processed [wd]}
+
+  (* Monad-specific block validation. *)
+  module System_transaction_type = struct
+    (* No system transactions are defined yet, so every system transaction is rejected as unknown. *)
+    type t = | [@@deriving eq]
+
+    let can_come_before (t : t) (_ : t) : bool = match t with _ -> .
+
+    let of_transaction (_ : Transaction.t) : t option = None
+
+    let ( = ) = equal
+    let ( <> ) t1 t2 = not (t1 = t2)
+  end
+
+  let check_system_transaction
+      (block : Block.t) (seen_tx_tys : System_transaction_type.t list) (new_tx : Transaction.t) :
+      System_transaction_type.t list or_error =
+    (* A block may include up to one of each system transaction kind, and they must always come in
+       a prescribed order. This function checks that a system transaction kind is valid and
+       compatible with a list of already-executed system transactions. *)
+    let open Result in
+    let$ new_tx_ty =
+      Option.to_result
+        (System_transaction_type.of_transaction new_tx)
+        ~none:(Error.Invalid_block {block; reason = Unknown_system_transaction})
+    in
+    let open System_transaction_type in
+    match seen_tx_tys with
+    | last_tx_ty :: _ when last_tx_ty = new_tx_ty -> invalid_block block Duplicate_system_transaction
+    | last_tx_ty :: _ when not (can_come_before last_tx_ty new_tx_ty) ->
+        invalid_block block System_transaction_out_of_order
+    | _ -> return (new_tx_ty :: seen_tx_tys)
+
+  (** [validate_monad_block block] checks that [block] satisfies the validity conditions specific
+      to Monad system transactions, namely:
+      1. System transactions appear only at the beginning of the transaction list.
+      2. System transactions appear in the correct order and with no duplicates.
+      3. Each system transaction is of a valid system transaction type.
+      Since this requires recovering all the transaction senders, which can be expensive,
+      [validate_monad_block] returns these as a list. *)
+  let validate_monad_block (block : Block.t) : (Transaction.t * Address.t or_error) list or_error =
+    let open Result in
+    let txs_and_senders = List.map (fun tx -> (tx, recover_sender block tx)) block.transactions in
+
+    let is_system_transaction = function
+      | _, Ok sender -> Address.(sender = Chain.Monad.system_sender)
+      | _, Error _ -> false
+    in
+
+    (* System transactions should only come first. *)
+    let system_transactions =
+      List.take_while is_system_transaction txs_and_senders |> List.map (fun (tx, _sender) -> tx)
+    in
+
+    let$ () =
+      when_
+        (List.exists is_system_transaction (List.drop (List.length system_transactions) txs_and_senders))
+        (invalid_block block System_transaction_not_first)
+    in
+
+    let$ () = ignore <$> List.fold_leftM ~f:(check_system_transaction block) [] system_transactions in
+    return txs_and_senders
 
   (* YP (60) *)
   let validate_block (world_state : WorldState.t) (block : Block.t) : unit or_error =
@@ -547,6 +735,10 @@ struct
     let open Result in
     let$ () = validate_block world_state block in
 
+    (* Monad-specific validity conditions. This implicitly requires recovering the sender of
+       each transaction, so we reuse the work. *)
+    let$ txs_and_senders = validate_monad_block block in
+
     (* The state at this point corresponds to the initiation state Γ(B) in YP (182) *)
     let block_state = BlockState.make world_state block in
 
@@ -573,7 +765,7 @@ struct
 
     (* Process block transactions. *)
     (* YP (4), YP (189). The result of the fold is 𝓁(σ) as defined in YP (6). *)
-    let$ block_state = List.fold_leftM ~f:dispatch_transaction block_state block.transactions in
+    let$ block_state = List.fold_leftM ~f:dispatch_transaction block_state txs_and_senders in
 
     (* Process block withdrawals. *)
     (* YP (180) *)

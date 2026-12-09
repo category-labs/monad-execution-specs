@@ -134,6 +134,14 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
       | None -> Vm.execute msg code
     else return Evmc.Result.(failure StatusCode.Insufficient_balance)
 
+  let process_syscall (msg : Evmc.Message.t) : Evmc.Result.t TransactionState.M.t =
+    assert (Evmc.Message.CallKind.(equal msg.kind Call)) ;
+    (* Value, if nonzero, is not transferred here but handled over to the relevant syscall, which may
+       increase the balance of the target address. *)
+    match Address.Map.find_opt msg.recipient Precompiles.syscall_endpoints with
+    | Some precompile -> precompile msg
+    | None -> return Evmc.Result.(failure StatusCode.Internal_error)
+
   let contract_creation_address (msg : Evmc.Message.t) =
     let$ sender_nonce = !(account msg.sender |-- nonce) in
     (* YP (94), subsuming YP (92). *)
@@ -206,7 +214,7 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
           (* YP (118), disjunct 2 *)
           return result
 
-  type call_origin = Eoa_tx of Transaction.t | Evm_call
+  type call_origin = System_tx | Eoa_tx of Transaction.t | Evm_call
 
   let call_impl ~(origin : call_origin) (msg : Evmc.Message.t) =
     let$ () =
@@ -226,6 +234,7 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
       match msg.kind with
       | Call | DelegateCall | CallCode -> (
         match origin with
+        | System_tx -> process_syscall msg
         | Eoa_tx tx -> process_call (Some tx) msg
         | Evm_call -> process_call None msg )
       | Create | Create2 -> process_create msg
@@ -239,7 +248,7 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
             ( if reserve_dipped then
                 {result with status_code = Monad_reserve_balance_violation; gas_refund = 0L}
               else result )
-      | Eoa_tx _ | Evm_call -> return result
+      | Eoa_tx _ | System_tx | Evm_call -> return result
     in
     (* YP (115), YP (116), failure cases. YP (117) is implicitly covered by result.status_code. *)
     (* YP (127), YP (129), failure cases. YP (128) is implicitly covered by exceptional halting returning
@@ -272,6 +281,10 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
   (** [call_from_eoa tx msg] processes a message (contract creation or call) created from a transaction sent
       by an EOA, as opposed to a system transaction or a CALL opcode which are handled by {!call} directly. *)
   let call_from_eoa (tx : Transaction.t) (msg : Evmc.Message.t) = call_impl ~origin:(Eoa_tx tx) msg
+
+  (** [call_from_monad_system_transaction tx msg] processes a message call caused by a Monad system
+      transaction. *)
+  let call_from_monad_system_transaction (msg : Evmc.Message.t) = call_impl ~origin:System_tx msg
 
   (** {!Evmc.HOST.get_tx_context} *)
   let get_tx_context =
