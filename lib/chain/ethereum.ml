@@ -43,6 +43,9 @@ module Address = struct
   let t_opt_to_rlp (addr : t option) = match addr with None -> Rlp.Bytes "" | Some addr -> to_rlp addr
 end
 
+(* Sender for system transactions as in e.g. EIP-2935, EIP-4788. *)
+let system_sender = Address.of_hex_string "0xfffffffffffffffffffffffffffffffffffffffe"
+
 module Revision = struct
   (** Ethereum forks, not relevant to Monad but provided here for reference. *)
 
