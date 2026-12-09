@@ -105,6 +105,26 @@ struct
     in
     {transaction_state with world_state}
 
+  let append_transaction_receipt
+      (block_state : BlockState.t)
+      (tx : Transaction.t)
+      (result : Evmc.Result.t)
+      (transaction_state : TransactionState.t) =
+    let receipt =
+      (* YP (90) *)
+      let logs = List.rev transaction_state.logs in
+      (* YP (91) *)
+      let succeeded = Evmc.Result.StatusCode.is_success result.status_code in
+      let bloom = Bloom.union (Seq.map Log.to_bloom (List.to_seq logs)) in
+      Receipt.
+        { tx_type = Transaction.kind_tag tx
+        ; cumulative_gas_used = (* YP (186) *) block_state.gas_used
+        ; bloom
+        ; succeeded (* YP (188) *)
+        ; logs (* YP (187) *) }
+    in
+    {block_state with transactions_processed = List.append block_state.transactions_processed [(tx, receipt)]}
+
   let validate_authorizations (block : Block.t) (tx : Transaction.t) : unit or_error =
     (* Validate transaction list of EIP-7702 SET_CODE transaction. We do not need to check field bounds her
        as these are implicit in the bit widths of the corresponding types. *)
@@ -153,41 +173,46 @@ struct
             else s
           else transaction_state
 
-  type transaction_validation =
-    {sender : Address.t; total_fee : U256.t; effective_gas_price : Uint.t; intrinsic_gas : Gas.t}
-
-  (* YP (69) (and related EIPs) *)
-  let validate_transaction (block_state : BlockState.t) (tx : Transaction.t) : transaction_validation or_error
-      =
+  let recover_sender (current_block : Block.t) (tx : Transaction.t) : Address.t or_error =
     Result.(
-      let block = block_state.current_block in
-
+      (* EIP-155. *)
       let$ () =
         match Transaction.chain_id tx with
-        | Some chain_id when Uint.(chain_id <> Params.chain_id) -> invalid_transaction block tx Wrong_chain_id
+        | Some chain_id when Uint.(chain_id <> Params.chain_id) ->
+            invalid_transaction current_block tx Wrong_chain_id
         | _ -> return ()
       in
+
+      match Transaction.sender Params.chain_id tx with
+      | Some sender -> return sender
+      | None -> invalid_transaction current_block tx Invalid_signature )
+
+  type transaction_validation = {total_fee : U256.t; effective_gas_price : Uint.t; intrinsic_gas : Gas.t}
+
+  (* YP (69) (and related EIPs) *)
+  let validate_transaction (block_state : BlockState.t) (tx : Transaction.t) (sender : Address.t) :
+      transaction_validation or_error =
+    Result.(
+      let block = block_state.current_block in
 
       (* T_g *)
       let tx_gas_limit = Transaction.gas_limit tx in
       (* Tₙ *)
       let tx_nonce = Transaction.nonce tx in
 
+      let sender_account = block_state.^(BlockState.account sender) in
+
       (* Basic validity checks. *)
-      (* Nonce *)
+      (* EIP-2681. *)
       let$ () = when_ U64.(tx_nonce = max_t) (invalid_transaction block tx Nonce_overflow) in
-      let$ sender =
-        match Transaction.sender Params.chain_id tx with
-        | None -> invalid_transaction block tx Invalid_signature
-        | Some sender -> return sender
-      in
-      let sender_account = block_state.world_state.^(WorldState.account sender) in
+      (* YP (71). *)
       let$ () =
         when_
           U64.(sender_account.nonce <> tx_nonce)
           (invalid_transaction block tx (Invalid_nonce {addr = sender; expected = sender_account.nonce}))
       in
-      (* Initcode size *)
+
+      (* EIP-3860. *)
       let$ () =
         (* YP (71) *)
         let initcode_size =
@@ -264,13 +289,14 @@ struct
         (* Cannot fail as the check above ensures total_fee is bounded by balance. *)
       in
 
-      return {sender; total_fee; effective_gas_price; intrinsic_gas} )
+      return {total_fee; effective_gas_price; intrinsic_gas} )
 
   (* YP (1), YP (61), YP (185) *)
-  let process_transaction (block_state : BlockState.t) (tx : Transaction.t) : BlockState.t or_error =
+  let process_transaction (block_state : BlockState.t) (tx : Transaction.t) (sender : Address.t) :
+      BlockState.t or_error =
     let open Result in
     let header = block_state.current_block.header in
-    let$ {sender; total_fee; effective_gas_price; intrinsic_gas} = validate_transaction block_state tx in
+    let$ {total_fee; effective_gas_price; intrinsic_gas} = validate_transaction block_state tx sender in
 
     (* Execute transaction. *)
     let result, transaction_state =
@@ -345,24 +371,14 @@ struct
     let block_state = {block_state with gas_used = block_gas_used} in
 
     (* Add receipt and logs. *)
-    let block_state =
-      let receipt =
-        (* YP (90) *)
-        let logs = List.rev transaction_state.logs in
-        (* YP (91) *)
-        let succeeded = Evmc.Result.StatusCode.is_success result.status_code in
-        let bloom = Bloom.union (Seq.map Log.to_bloom (List.to_seq logs)) in
-        Receipt.
-          { tx_type = Transaction.kind_tag tx
-          ; cumulative_gas_used = (* YP (186) *) block_state.gas_used
-          ; bloom
-          ; succeeded (* YP (188) *)
-          ; logs (* YP (187) *) }
-      in
-      { block_state with
-        transactions_processed = List.append block_state.transactions_processed [(tx, receipt)] }
-    in
+    let block_state = append_transaction_receipt block_state tx result transaction_state in
+
     return block_state
+
+  let dispatch_transaction (block_state : BlockState.t) (tx : Transaction.t) : BlockState.t or_error =
+    Result.(
+      let$ sender = recover_sender block_state.current_block tx in
+      process_transaction block_state tx sender )
 
   (* YP (177) *)
   let process_withdrawal (block_state : BlockState.t) (wd : Withdrawal.t) : BlockState.t =
@@ -423,15 +439,14 @@ struct
 
     return ()
 
-  (* Process a system message call as in EIP-2935, EIP-4788. *)
-  let process_system_message (block_state : BlockState.t) (addr : Address.t) (data : Bytes.t) =
-    let system_sender_address = Address.of_hex_string "0xfffffffffffffffffffffffffffffffffffffffe" in
+  (* Process an Ethereum system message call as in EIP-2935, EIP-4788. *)
+  let process_ethereum_system_message (block_state : BlockState.t) (addr : Address.t) (data : Bytes.t) =
     let code = block_state.^(BlockState.account addr).code in
     if Bytes.(code = empty) then (None, block_state)
     else
       let message =
         Evmc.Message.
-          { sender = system_sender_address
+          { sender = Chain.Ethereum.system_sender
           ; kind = Call
           ; static = false
           ; delegated = false
@@ -452,7 +467,7 @@ struct
           ; current_block = block_state.current_block
           ; transient_storage = Address.Map.empty
           ; accounts_created_in_current_transaction = Address.Set.empty
-          ; tx_origin = system_sender_address
+          ; tx_origin = Chain.Ethereum.system_sender
           ; tx_gas_price = Uint.zero
           ; tx_gas_limit = Uint.zero
           ; self_destruct = Address.Set.empty
@@ -540,7 +555,8 @@ struct
       let parent_beacon_block_root = block_state.current_block.header.parent_beacon_block_root in
       (* Ignore call result as per EIP-4788. *)
       let _, block_state =
-        process_system_message block_state beacon_roots_address (B32.to_bytes parent_beacon_block_root)
+        process_ethereum_system_message block_state beacon_roots_address
+          (B32.to_bytes parent_beacon_block_root)
       in
       block_state
     in
@@ -550,14 +566,14 @@ struct
       let parent_hash = Block.hash (List.hd world_state.history) in
       (* Ignore call result as per EIP-2935. *)
       let _, block_state =
-        process_system_message block_state history_storage_address (B32.to_bytes parent_hash)
+        process_ethereum_system_message block_state history_storage_address (B32.to_bytes parent_hash)
       in
       block_state
     in
 
     (* Process block transactions. *)
     (* YP (4), YP (189). The result of the fold is 𝓁(σ) as defined in YP (6). *)
-    let$ block_state = List.fold_leftM ~f:process_transaction block_state block.transactions in
+    let$ block_state = List.fold_leftM ~f:dispatch_transaction block_state block.transactions in
 
     (* Process block withdrawals. *)
     (* YP (180) *)

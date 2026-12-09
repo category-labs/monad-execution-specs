@@ -206,7 +206,9 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
           (* YP (118), disjunct 2 *)
           return result
 
-  let call_impl ~(from_tx : Transaction.t option) (msg : Evmc.Message.t) =
+  type call_origin = Eoa_tx of Transaction.t | Evm_call
+
+  let call_impl ~(origin : call_origin) (msg : Evmc.Message.t) =
     let$ () =
       match msg.kind with
       | Create | Create2 ->
@@ -222,19 +224,22 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
     let$ initial_state = get in
     let$ result =
       match msg.kind with
-      | Call | DelegateCall | CallCode -> process_call from_tx msg
+      | Call | DelegateCall | CallCode -> (
+        match origin with
+        | Eoa_tx tx -> process_call (Some tx) msg
+        | Evm_call -> process_call None msg )
       | Create | Create2 -> process_create msg
     in
     let$ result =
-      match from_tx with
-      | Some _t when Evmc.Result.StatusCode.is_success result.status_code ->
+      match origin with
+      | Eoa_tx _t when Evmc.Result.StatusCode.is_success result.status_code ->
           (* Check reserve balance condition. Monad §6 Algorithm 2. *)
           let$ reserve_dipped = Reserve_balance.dipped_into_reserve ChainParams.revision in
           return
             ( if reserve_dipped then
                 {result with status_code = Monad_reserve_balance_violation; gas_refund = 0L}
               else result )
-      | Some _ | None -> return result
+      | Eoa_tx _ | Evm_call -> return result
     in
     (* YP (115), YP (116), failure cases. YP (117) is implicitly covered by result.status_code. *)
     (* YP (127), YP (129), failure cases. YP (128) is implicitly covered by exceptional halting returning
@@ -257,7 +262,7 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
          the nonce was already incremented in the irrevocable change. *)
       if Evmc.Message.CallKind.is_create msg.kind then try_increment_nonce msg.sender else return true
     in
-    if no_nonce_overflow then call_impl ~from_tx:None msg
+    if no_nonce_overflow then call_impl ~origin:Evm_call msg
     else
       (* As per EIP-2681, if the account nonce is already 2^64-1 when executing a CREATE or CREATE2 instruction,
          the call returns a failure code but no gas is spent. This is in contrast with failure due to an
@@ -266,7 +271,7 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
 
   (** [call_from_eoa tx msg] processes a message (contract creation or call) created from a transaction sent
       by an EOA, as opposed to a system transaction or a CALL opcode which are handled by {!call} directly. *)
-  let call_from_eoa (tx : Transaction.t) (msg : Evmc.Message.t) = call_impl ~from_tx:(Some tx) msg
+  let call_from_eoa (tx : Transaction.t) (msg : Evmc.Message.t) = call_impl ~origin:(Eoa_tx tx) msg
 
   (** {!Evmc.HOST.get_tx_context} *)
   let get_tx_context =
