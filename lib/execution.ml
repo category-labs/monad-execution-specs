@@ -231,6 +231,12 @@ struct
       let tx_nonce = Transaction.nonce tx in
 
       let sender_account = block_state.^(BlockState.account sender) in
+      (* YP (69), check T_g ≤ B_Hl - 𝓁(B_R)ᵤ. *)
+      let$ () =
+        when_
+          Gas.(tx_gas_limit + block_state.gas_used > block.header.gas_limit)
+          (invalid_transaction block tx Gas_above_limit)
+      in
 
       (* Basic validity checks. *)
       (* EIP-2681. *)
@@ -773,7 +779,6 @@ struct
 
     (* Compute roots and add the finalized block to the blockchain. *)
     let finalized_block = BlockState.finalize_current_block Params.revision block_state in
-    let$ () = validate_block world_state finalized_block in
 
     let$ () =
       if verify then validate_input_block_against_output ~input_block:block ~output_block:finalized_block
