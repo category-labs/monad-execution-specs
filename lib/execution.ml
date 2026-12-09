@@ -394,8 +394,7 @@ struct
       in
 
       let transaction_state =
-        TransactionState.initialize_access_sets Params.revision tx transaction_state
-          Precompiles.precompile_addresses
+        TransactionState.initialize_access_sets tx transaction_state Precompiles.precompile_addresses
       in
 
       let available_gas = Gas.zero in
@@ -450,8 +449,7 @@ struct
          recipient changes delegation, it is the new delegation that is warmed up. *)
       (* YP (77) *)
       let transaction_state =
-        TransactionState.initialize_access_sets Params.revision tx transaction_state
-          Precompiles.precompile_addresses
+        TransactionState.initialize_access_sets tx transaction_state Precompiles.precompile_addresses
       in
 
       (* YP (81) *)
@@ -778,7 +776,7 @@ struct
     let block_state = List.fold_left process_withdrawal block_state block.withdrawals in
 
     (* Compute roots and add the finalized block to the blockchain. *)
-    let finalized_block = BlockState.finalize_current_block Params.revision block_state in
+    let finalized_block = BlockState.finalize_current_block block_state in
 
     let$ () =
       if verify then validate_input_block_against_output ~input_block:block ~output_block:finalized_block

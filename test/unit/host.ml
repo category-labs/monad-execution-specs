@@ -7,7 +7,7 @@ open Monad_lib.Numeric
 open Monad_lib.State
 open Test_utils
 open Test_utils.Utils
-open Make (Monad_nine)
+open Make (Monad_ten)
 
 let sender = Address.(~@"1111111111111111111111111111111111111111")
 let recipient = Address.(~@"2222222222222222222222222222222222222222")

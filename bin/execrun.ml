@@ -145,10 +145,16 @@ let run_blockchain_test (fixtures : Fixtures.BlockchainTest.test_case) =
   |> load_genesis_block fixtures.genesis_block_header
   |> load_preconditions fixtures.pre
   |> fun s ->
-  let genesis_revision =
-    Fixtures.BlockchainTest.header_revision fixtures.config fixtures.genesis_block_header
+  let s =
+    match execution_mode with
+    | `Verify ->
+        assert (B32.(State.WorldState.state_root s = fixtures.genesis_block_header.state_root)) ;
+        s
+    | `Update _ ->
+        (* The genesis state root depends on the revision's storage commitment scheme, so recompute it. *)
+        let header = {fixtures.genesis_block_header with state_root = State.WorldState.state_root s} in
+        load_genesis_block header s
   in
-  assert (B32.(State.WorldState.state_root genesis_revision s = fixtures.genesis_block_header.state_root)) ;
   Result.List.fold_leftM ~f:check_block_fixture s fixtures.blocks
   |> Result.map_error Test_failure.to_string
   |> Result.get_ok'
@@ -174,9 +180,10 @@ let update_fixtures (fixtures : Fixtures.BlockchainTest.test_case) (post_state :
         filling_rpc_server = Some (Format.sprintf "execrun %s" Version.hash)
       ; fixture_format = "blockchain_test" }
   in
-  let genesis_rlp = Rlp.encode (Block.Header.to_rlp fixtures.genesis_block_header) in
+  let genesis_block_header = (List.hd (List.rev post_state.history)).header in
+  let genesis_rlp = Rlp.encode (Block.Header.to_rlp genesis_block_header) in
   let last_blockhash = U256.of_repr (Block.hash (List.hd post_state.history)) in
-  {fixtures with post; blocks; info; genesis_rlp; last_blockhash}
+  {fixtures with post; blocks; info; genesis_block_header; genesis_rlp; last_blockhash}
 
 let test_case_to_yojson (fixture : Fixtures.BlockchainTest.test_case) =
   let open Yojson.Safe.Util in
