@@ -27,7 +27,8 @@ module Error = struct
     | Unknown_system_transaction
     | Duplicate_system_transaction
     | System_transaction_out_of_order
-  [@@deriving to_yojson]
+    | Invalid_reward_value
+  [@@deriving to_yojson, eq]
 
   type invalid_system_transaction =
     | Bad_sender of Address.t
@@ -36,7 +37,7 @@ module Error = struct
     | Invalid_system_contract of Address.t
     | Non_zero_gas
     | Execution_error
-  [@@deriving to_yojson]
+  [@@deriving to_yojson, eq]
 
   type invalid_transaction =
     | Wrong_chain_id
@@ -53,12 +54,12 @@ module Error = struct
     | Transaction_fee_below_base of {base_fee_per_gas : Gas.t}
     | Gas_above_limit
     | System_transaction_error of invalid_system_transaction
-  [@@deriving to_yojson]
+  [@@deriving to_yojson, eq]
 
   type t =
     | Invalid_block of {block : Block.t; reason : invalid_block}
     | Invalid_transaction of {block : Block.t; transaction : Transaction.t; reason : invalid_transaction}
-  [@@deriving to_yojson]
+  [@@deriving to_yojson, eq]
 
   let to_string err = Yojson.Safe.pretty_to_string (to_yojson err)
 end
@@ -218,6 +219,21 @@ struct
 
   type transaction_validation = {total_fee : U256.t; effective_gas_price : Uint.t; intrinsic_gas : Gas.t}
 
+  (* Monad-specific transaction validity checks. *)
+  let validate_monad_transaction (block : Block.t) (tx : Transaction.t) : unit or_error =
+    let open Result in
+    match tx with
+    | Transaction.SetCode {authorization_list; _} ->
+        (* SetCode transactions must not include the Monad system sender in their authorization list. *)
+        List.fold_leftM
+          ~f:(fun () auth ->
+            match Transaction.Authorization.authority auth with
+            | Some authority when Address.(authority = Chain.Monad.system_sender) ->
+                invalid_transaction block tx System_sender_as_authority
+            | _ -> return () )
+          () authorization_list
+    | _ -> return ()
+
   (* YP (69) (and related EIPs) *)
   let validate_transaction
       ?(check_gas = true) (block_state : BlockState.t) (tx : Transaction.t) (sender : Address.t) :
@@ -320,6 +336,9 @@ struct
         U256.of_uint_exn Uint.(effective_gas_price * tx_gas_limit)
         (* Cannot fail as the check above ensures total_fee is bounded by balance. *)
       in
+
+      (* Monad-specific validity checks. *)
+      let$ () = validate_monad_transaction block tx in
 
       return {total_fee; effective_gas_price; intrinsic_gas} )
 
@@ -518,12 +537,22 @@ struct
 
   (* Monad-specific block validation. *)
   module System_transaction_type = struct
-    (* No system transactions are defined yet, so every system transaction is rejected as unknown. *)
-    type t = | [@@deriving eq]
+    type t = Snapshot | On_epoch_change | Reward [@@deriving eq]
 
-    let can_come_before (t : t) (_ : t) : bool = match t with _ -> .
+    let has_selector bytes (fn : (_, _) Staking.Contract.Function.impl) =
+      Bytes.starts_with ~prefix:(Contract.Abi.Selector.to_bytes fn.signature.selector) bytes
 
-    let of_transaction (_ : Transaction.t) : t option = None
+    let can_come_before t1 t2 =
+      match (t1, t2) with
+      | Snapshot, On_epoch_change | Snapshot, Reward | On_epoch_change, Reward -> true
+      | _ -> false
+
+    let of_transaction (tx : Transaction.t) =
+      let data = Transaction.data tx in
+      if has_selector data Staking.syscall_snapshot_function then Some Snapshot
+      else if has_selector data Staking.syscall_on_epoch_change_function then Some On_epoch_change
+      else if has_selector data Staking.syscall_reward_function then Some Reward
+      else None
 
     let ( = ) = equal
     let ( <> ) t1 t2 = not (t1 = t2)
@@ -533,8 +562,8 @@ struct
       (block : Block.t) (seen_tx_tys : System_transaction_type.t list) (new_tx : Transaction.t) :
       System_transaction_type.t list or_error =
     (* A block may include up to one of each system transaction kind, and they must always come in
-       a prescribed order. This function checks that a system transaction kind is valid and
-       compatible with a list of already-executed system transactions. *)
+       the prescribed order: Snapshot → On_epoch_change → Reward. This function checks that a system
+       transaction kind is valid and compatible with a list of already-executed system transactions. *)
     let open Result in
     let$ new_tx_ty =
       Option.to_result
@@ -542,6 +571,11 @@ struct
         ~none:(Error.Invalid_block {block; reason = Unknown_system_transaction})
     in
     let open System_transaction_type in
+    let$ () =
+      when_
+        (new_tx_ty = Reward && U256.(Transaction.value new_tx > Staking.max_block_reward))
+        (invalid_block block Invalid_reward_value)
+    in
     match seen_tx_tys with
     | last_tx_ty :: _ when last_tx_ty = new_tx_ty -> invalid_block block Duplicate_system_transaction
     | last_tx_ty :: _ when not (can_come_before last_tx_ty new_tx_ty) ->
@@ -727,6 +761,18 @@ struct
 
     return ()
 
+  (** Monad-specific block-level updates, executed after Ethereum system messages and before any
+      transactions in the block. Currently this only consists of clearing the proposer id from the
+      staking contract's storage. *)
+  let process_monad_block_updates (block_state : BlockState.t) : BlockState.t =
+    match block_state.^(BlockState.account_opt Staking.address) with
+    | None -> block_state
+    | Some _ ->
+        block_state.^(BlockState.account Staking.address
+                      |-- Account.storage
+                      |-- Staking.Storage.Loc.storage_lens Staking.Variables.proposer_val_id) <-
+          Staking.Val_id.zero
+
   (** Monad state transition function (YP (2)). [process_block ~verify state block] returns the new state
       after executing the Monad block [block] from initial state [state]. If [verify] is [true], the final
       state roots are compared with the state roots in the input block and an error is returned in case of
@@ -762,6 +808,9 @@ struct
       in
       block_state
     in
+
+    (* Monad-specific block-level updates. *)
+    let block_state = process_monad_block_updates block_state in
 
     (* Process block transactions. *)
     (* YP (4), YP (189). The result of the fold is 𝓁(σ) as defined in YP (6). *)

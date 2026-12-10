@@ -27,6 +27,11 @@ module Byte_width = struct
     let byte_width : [> `Fixed of int] = `Fixed 48
   end
 
+  (* 264 bits, used to represent compressed secp256k1 public keys. *)
+  module Bytes33 = struct
+    let byte_width : [> `Fixed of int] = `Fixed 33
+  end
+
   (* 256 bits *)
   module Bytes32 = struct
     let byte_width : [> `Fixed of int] = `Fixed 32
