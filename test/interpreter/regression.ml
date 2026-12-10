@@ -1,5 +1,5 @@
 open Test_utils.Utils
-open Make (Monad_nine)
+open Make (Monad_ten)
 open Alcotest
 
 open Monad_lib

@@ -102,8 +102,6 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
 
   let touch_account addr = M.update_field accessed_addresses (Address.Set.add addr)
 
-  let storage_key key = TransactionState.storage_key ChainParams.revision key
-
   let touch_storage addr key =
     M.(
       let$ () = touch_account addr in
@@ -323,7 +321,6 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
 
   (** {!Evmc.HOST.update_page} MIP-8 *)
   let update_page addr key status =
-    (match ChainParams.revision with `Nine -> assert false | `Ten -> ()) ;
     let open Evmc.StorageStatus in
     let page = (addr, storage_key key) in
     let value_changed = match status with Assigned -> false | _ -> true in

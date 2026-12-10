@@ -44,8 +44,7 @@ let access_list_tx keys =
     ; y_parity = U8.zero }
 
 let declaring keys (state : State.TransactionState.t) =
-  State.TransactionState.initialize_access_sets `Ten (access_list_tx keys) state
-    Chain.Ethereum.Address.Set.empty
+  State.TransactionState.initialize_access_sets (access_list_tx keys) state Chain.Ethereum.Address.Set.empty
 
 let warmed_by_access_list keys =
   let state = declaring keys State.TransactionState.empty in

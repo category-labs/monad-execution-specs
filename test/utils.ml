@@ -114,16 +114,16 @@ module type PARAMS = sig
   val debug_tstore : bool
 end
 
-module Monad_nine : PARAMS = struct
+module Monad_ten : PARAMS = struct
   let chain_id = Chain.Monad.Testnet.chain_id
-  let revision = `Nine
+  let revision = `Ten
   let trace = false
   let debug_tstore = false
 end
 
-module Monad_ten : PARAMS = struct
+module Monad_next : PARAMS = struct
   let chain_id = Chain.Monad.Testnet.chain_id
-  let revision = `Ten
+  let revision = `Next
   let trace = false
   let debug_tstore = false
 end
