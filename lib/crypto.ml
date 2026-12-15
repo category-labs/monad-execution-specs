@@ -231,3 +231,92 @@ module Blake3 = struct
   (** BLAKE3 of [input] in the basic unkeyed hash mode. *)
   let hash (input : Bytes.t) : B32.t = hash_single_chunk ~key:iv ~base_flags:0 input
 end
+
+module Secp = struct
+  open Libsecp256k1.External
+  type sk = Key.secret Key.t
+  type pk = Key.public Key.t
+  type signature = Sign.plain Sign.t
+
+  let sk_of_bytes (sk : B32.t) : sk option =
+    Result.to_option (Key.read_sk context (Bigstring.of_string (B32.to_bytes sk)))
+  let sk_to_bytes (sk : sk) : B32.t =
+    Bigstring.to_string (Key.to_bytes context ~compress:false sk) |> B32.of_bytes_exn
+
+  let pk_of_bytes (pk : B33.t) : pk option =
+    Result.to_option (Key.read_pk context (Bigstring.of_string (B33.to_bytes pk)))
+  let pk_to_bytes (pk : pk) : B33.t =
+    Bigstring.to_string (Key.to_bytes context ~compress:true pk) |> B33.of_bytes_exn
+
+  let signature_of_bytes (signature : B64.t) : signature option =
+    B64.to_bytes signature |> Bigstring.of_string |> Sign.read context |> Result.to_option
+  let signature_to_bytes (signature : signature) : Bytes.t =
+    Bigstring.to_string (Sign.to_bytes context signature)
+
+  (* msg must be 1024 bytes or less, as we use Blake3.hash which hashes a single chunk. *)
+  let sign (sk : sk) (msg : Bytes.t) : signature =
+    let digest = Bigstring.of_string (B32.to_bytes (Blake3.hash msg)) in
+    Sign.sign_exn context ~sk digest
+
+  (* msg must be 1024 bytes or less, as we use Blake3.hash which hashes a single chunk. *)
+  let verify (pk : pk) ~(msg : Bytes.t) ~(signature : signature) : bool =
+    let digest = Bigstring.of_string (B32.to_bytes (Blake3.hash msg)) in
+    Sign.verify_exn context ~pk ~msg:digest ~signature
+
+  let gen_keypair (secret : B32.t) : pk * sk =
+    let sk = Key.read_sk_exn context (Bigstring.of_string (B32.to_bytes secret)) in
+    let pk = Key.neuterize_exn context sk in
+    (pk, sk)
+
+  let address_of_pubkey (pk : pk) : B20.t =
+    let uncompressed = Key.to_bytes ~compress:false context pk in
+    let public_key = Bytes.init 64 (fun i -> Bigstring.get uncompressed (i + 1)) in
+    B20.of_bytes32_truncating (keccak_256 public_key)
+end
+
+module Bls = struct
+  open Bls12_381_signature
+  type nonrec sk = sk
+  type pk = MinPk.pk
+  type signature = MinPk.signature
+
+  let sk_of_bytes (sk : B32.t) : sk option = sk_of_bytes_opt (Bytes.to_bytes (B32.to_bytes sk))
+  let sk_to_bytes (sk : sk) : B32.t = sk_to_bytes sk |> Stdlib.Bytes.to_string |> B32.of_bytes_exn
+
+  (* The representation for G1/G2 infinity. This is the byte 0xc0 (compression and infinity flags) followed
+     by zeros. *)
+  let pk_infinity = B48.init (fun i -> if i = 0 then '\xc0' else '\x00')
+  let sig_infinity = B96.init (fun i -> if i = 0 then '\xc0' else '\x00')
+
+  let pk_of_bytes (pk : B48.t) : pk option =
+    (* The point at infinity is rejected. *)
+    if B48.(pk = pk_infinity) then None else MinPk.pk_of_bytes_opt (Bytes.to_bytes (B48.to_bytes pk))
+  let pk_to_bytes (pk : pk) : B48.t = MinPk.pk_to_bytes pk |> Stdlib.Bytes.to_string |> B48.of_bytes_exn
+
+  let signature_of_bytes (signature : B96.t) : signature option =
+    (* The point at infinity is rejected. *)
+    if B96.(signature = sig_infinity) then None
+    else MinPk.signature_of_bytes_opt (Bytes.to_bytes (B96.to_bytes signature))
+  let signature_to_bytes (signature : signature) : Bytes.t =
+    MinPk.signature_to_bytes signature |> Stdlib.Bytes.to_string
+
+  let sign (sk : sk) (msg : Bytes.t) : signature =
+    let msg = Bytes.to_bytes msg in
+    MinPk.Pop.sign sk msg
+
+  let verify (pk : pk) ~(msg : Bytes.t) ~(signature : signature) : bool =
+    let msg = Bytes.to_bytes msg in
+    MinPk.Pop.verify pk msg signature
+
+  let gen_keypair (secret : B32.t) : pk * sk =
+    let sk = generate_sk (Bytes.to_bytes (B32.to_bytes secret)) in
+    let pk = MinPk.derive_pk sk in
+    (pk, sk)
+
+  let address_of_pubkey (pk : pk) : B20.t =
+    Bls12_381.G1.of_compressed_bytes_exn (MinPk.pk_to_bytes pk)
+    |> Bls12_381.G1.to_bytes
+    |> Stdlib.Bytes.to_string
+    |> keccak_256
+    |> B20.of_bytes32_truncating
+end
