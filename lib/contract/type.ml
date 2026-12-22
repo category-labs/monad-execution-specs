@@ -313,142 +313,142 @@ let map_tuple ~(encode : 'a -> 'r) ~(decode : 'r -> 'a) (t : 'r tup) : 'a tup =
 
 let tup0 : unit tup = nil
 
-let tup1 (a1 : 'a1 typ) : 'a1 tup =
-  map_tuple ~encode:(fun x1 -> (x1, ())) ~decode:(fun (x1, ()) -> x1) (a1 @: nil)
+let tup1 (t1 : 'a1 typ) : 'a1 tup =
+  map_tuple ~encode:(fun x1 -> (x1, ())) ~decode:(fun (x1, ()) -> x1) (t1 @: nil)
 
-let tup2 (a1 : 'a1 typ) (a2 : 'a2 typ) : ('a1 * 'a2) tup =
-  map_tuple ~encode:(fun (x1, x2) -> (x1, (x2, ()))) ~decode:(fun (x1, (x2, ())) -> (x1, x2)) (a1 @: a2 @: nil)
+let tup2 (t1 : 'a1 typ) (t2 : 'a2 typ) : ('a1 * 'a2) tup =
+  map_tuple ~encode:(fun (x1, x2) -> (x1, (x2, ()))) ~decode:(fun (x1, (x2, ())) -> (x1, x2)) (t1 @: t2 @: nil)
 
-let tup3 (a1 : 'a1 typ) (a2 : 'a2 typ) (a3 : 'a3 typ) : ('a1 * 'a2 * 'a3) tup =
+let tup3 (t1 : 'a1 typ) (t2 : 'a2 typ) (t3 : 'a3 typ) : ('a1 * 'a2 * 'a3) tup =
   map_tuple
     ~encode:(fun (x1, x2, x3) -> (x1, (x2, (x3, ()))))
     ~decode:(fun (x1, (x2, (x3, ()))) -> (x1, x2, x3))
-    (a1 @: a2 @: a3 @: nil)
+    (t1 @: t2 @: t3 @: nil)
 
-let tup4 (a1 : 'a1 typ) (a2 : 'a2 typ) (a3 : 'a3 typ) (a4 : 'a4 typ) : ('a1 * 'a2 * 'a3 * 'a4) tup =
+let tup4 (t1 : 'a1 typ) (t2 : 'a2 typ) (t3 : 'a3 typ) (t4 : 'a4 typ) : ('a1 * 'a2 * 'a3 * 'a4) tup =
   map_tuple
     ~encode:(fun (x1, x2, x3, x4) -> (x1, (x2, (x3, (x4, ())))))
     ~decode:(fun (x1, (x2, (x3, (x4, ())))) -> (x1, x2, x3, x4))
-    (a1 @: a2 @: a3 @: a4 @: nil)
+    (t1 @: t2 @: t3 @: t4 @: nil)
 
-let tup5 (a1 : 'a1 typ) (a2 : 'a2 typ) (a3 : 'a3 typ) (a4 : 'a4 typ) (a5 : 'a5 typ) :
+let tup5 (t1 : 'a1 typ) (t2 : 'a2 typ) (t3 : 'a3 typ) (t4 : 'a4 typ) (t5 : 'a5 typ) :
     ('a1 * 'a2 * 'a3 * 'a4 * 'a5) tup =
   map_tuple
     ~encode:(fun (x1, x2, x3, x4, x5) -> (x1, (x2, (x3, (x4, (x5, ()))))))
     ~decode:(fun (x1, (x2, (x3, (x4, (x5, ()))))) -> (x1, x2, x3, x4, x5))
-    (a1 @: a2 @: a3 @: a4 @: a5 @: nil)
+    (t1 @: t2 @: t3 @: t4 @: t5 @: nil)
 
-let tup6 (a1 : 'a1 typ) (a2 : 'a2 typ) (a3 : 'a3 typ) (a4 : 'a4 typ) (a5 : 'a5 typ) (a6 : 'a6 typ) :
+let tup6 (t1 : 'a1 typ) (t2 : 'a2 typ) (t3 : 'a3 typ) (t4 : 'a4 typ) (t5 : 'a5 typ) (t6 : 'a6 typ) :
     ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6) tup =
   map_tuple
     ~encode:(fun (x1, x2, x3, x4, x5, x6) -> (x1, (x2, (x3, (x4, (x5, (x6, ())))))))
     ~decode:(fun (x1, (x2, (x3, (x4, (x5, (x6, ())))))) -> (x1, x2, x3, x4, x5, x6))
-    (a1 @: a2 @: a3 @: a4 @: a5 @: a6 @: nil)
+    (t1 @: t2 @: t3 @: t4 @: t5 @: t6 @: nil)
 
 let tup7
-    (a1 : 'a1 typ) (a2 : 'a2 typ) (a3 : 'a3 typ) (a4 : 'a4 typ) (a5 : 'a5 typ) (a6 : 'a6 typ) (a7 : 'a7 typ) :
+    (t1 : 'a1 typ) (t2 : 'a2 typ) (t3 : 'a3 typ) (t4 : 'a4 typ) (t5 : 'a5 typ) (t6 : 'a6 typ) (t7 : 'a7 typ) :
     ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7) tup =
   map_tuple
     ~encode:(fun (x1, x2, x3, x4, x5, x6, x7) -> (x1, (x2, (x3, (x4, (x5, (x6, (x7, ()))))))))
     ~decode:(fun (x1, (x2, (x3, (x4, (x5, (x6, (x7, ()))))))) -> (x1, x2, x3, x4, x5, x6, x7))
-    (a1 @: a2 @: a3 @: a4 @: a5 @: a6 @: a7 @: nil)
+    (t1 @: t2 @: t3 @: t4 @: t5 @: t6 @: t7 @: nil)
 
 let tup8
-    (a1 : 'a1 typ)
-    (a2 : 'a2 typ)
-    (a3 : 'a3 typ)
-    (a4 : 'a4 typ)
-    (a5 : 'a5 typ)
-    (a6 : 'a6 typ)
-    (a7 : 'a7 typ)
-    (a8 : 'a8 typ) : ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7 * 'a8) tup =
+    (t1 : 'a1 typ)
+    (t2 : 'a2 typ)
+    (t3 : 'a3 typ)
+    (t4 : 'a4 typ)
+    (t5 : 'a5 typ)
+    (t6 : 'a6 typ)
+    (t7 : 'a7 typ)
+    (t8 : 'a8 typ) : ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7 * 'a8) tup =
   map_tuple
     ~encode:(fun (x1, x2, x3, x4, x5, x6, x7, x8) -> (x1, (x2, (x3, (x4, (x5, (x6, (x7, (x8, ())))))))))
     ~decode:(fun (x1, (x2, (x3, (x4, (x5, (x6, (x7, (x8, ())))))))) -> (x1, x2, x3, x4, x5, x6, x7, x8))
-    (a1 @: a2 @: a3 @: a4 @: a5 @: a6 @: a7 @: a8 @: nil)
+    (t1 @: t2 @: t3 @: t4 @: t5 @: t6 @: t7 @: t8 @: nil)
 
 let tup9
-    (a1 : 'a1 typ)
-    (a2 : 'a2 typ)
-    (a3 : 'a3 typ)
-    (a4 : 'a4 typ)
-    (a5 : 'a5 typ)
-    (a6 : 'a6 typ)
-    (a7 : 'a7 typ)
-    (a8 : 'a8 typ)
-    (a9 : 'a9 typ) : ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7 * 'a8 * 'a9) tup =
+    (t1 : 'a1 typ)
+    (t2 : 'a2 typ)
+    (t3 : 'a3 typ)
+    (t4 : 'a4 typ)
+    (t5 : 'a5 typ)
+    (t6 : 'a6 typ)
+    (t7 : 'a7 typ)
+    (t8 : 'a8 typ)
+    (t9 : 'a9 typ) : ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7 * 'a8 * 'a9) tup =
   map_tuple
     ~encode:(fun (x1, x2, x3, x4, x5, x6, x7, x8, x9) ->
       (x1, (x2, (x3, (x4, (x5, (x6, (x7, (x8, (x9, ()))))))))) )
     ~decode:(fun (x1, (x2, (x3, (x4, (x5, (x6, (x7, (x8, (x9, ()))))))))) ->
       (x1, x2, x3, x4, x5, x6, x7, x8, x9) )
-    (a1 @: a2 @: a3 @: a4 @: a5 @: a6 @: a7 @: a8 @: a9 @: nil)
+    (t1 @: t2 @: t3 @: t4 @: t5 @: t6 @: t7 @: t8 @: t9 @: nil)
 
 let tup10
-    (a1 : 'a1 typ)
-    (a2 : 'a2 typ)
-    (a3 : 'a3 typ)
-    (a4 : 'a4 typ)
-    (a5 : 'a5 typ)
-    (a6 : 'a6 typ)
-    (a7 : 'a7 typ)
-    (a8 : 'a8 typ)
-    (a9 : 'a9 typ)
-    (a10 : 'a10 typ) : ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7 * 'a8 * 'a9 * 'a10) tup =
+    (t1 : 'a1 typ)
+    (t2 : 'a2 typ)
+    (t3 : 'a3 typ)
+    (t4 : 'a4 typ)
+    (t5 : 'a5 typ)
+    (t6 : 'a6 typ)
+    (t7 : 'a7 typ)
+    (t8 : 'a8 typ)
+    (t9 : 'a9 typ)
+    (t10 : 'a10 typ) : ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7 * 'a8 * 'a9 * 'a10) tup =
   map_tuple
     ~encode:(fun (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10) ->
       (x1, (x2, (x3, (x4, (x5, (x6, (x7, (x8, (x9, (x10, ())))))))))) )
     ~decode:(fun (x1, (x2, (x3, (x4, (x5, (x6, (x7, (x8, (x9, (x10, ())))))))))) ->
       (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10) )
-    (a1 @: a2 @: a3 @: a4 @: a5 @: a6 @: a7 @: a8 @: a9 @: a10 @: nil)
+    (t1 @: t2 @: t3 @: t4 @: t5 @: t6 @: t7 @: t8 @: t9 @: t10 @: nil)
 
 let tup11
-    (a1 : 'a1 typ)
-    (a2 : 'a2 typ)
-    (a3 : 'a3 typ)
-    (a4 : 'a4 typ)
-    (a5 : 'a5 typ)
-    (a6 : 'a6 typ)
-    (a7 : 'a7 typ)
-    (a8 : 'a8 typ)
-    (a9 : 'a9 typ)
-    (a10 : 'a10 typ)
-    (a11 : 'a11 typ) : ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7 * 'a8 * 'a9 * 'a10 * 'a11) tup =
+    (t1 : 'a1 typ)
+    (t2 : 'a2 typ)
+    (t3 : 'a3 typ)
+    (t4 : 'a4 typ)
+    (t5 : 'a5 typ)
+    (t6 : 'a6 typ)
+    (t7 : 'a7 typ)
+    (t8 : 'a8 typ)
+    (t9 : 'a9 typ)
+    (t10 : 'a10 typ)
+    (t11 : 'a11 typ) : ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7 * 'a8 * 'a9 * 'a10 * 'a11) tup =
   map_tuple
     ~encode:(fun (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11) ->
       (x1, (x2, (x3, (x4, (x5, (x6, (x7, (x8, (x9, (x10, (x11, ()))))))))))) )
     ~decode:(fun (x1, (x2, (x3, (x4, (x5, (x6, (x7, (x8, (x9, (x10, (x11, ()))))))))))) ->
       (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11) )
-    (a1 @: a2 @: a3 @: a4 @: a5 @: a6 @: a7 @: a8 @: a9 @: a10 @: a11 @: nil)
+    (t1 @: t2 @: t3 @: t4 @: t5 @: t6 @: t7 @: t8 @: t9 @: t10 @: t11 @: nil)
 
 let tup12
-    (a1 : 'a1 typ)
-    (a2 : 'a2 typ)
-    (a3 : 'a3 typ)
-    (a4 : 'a4 typ)
-    (a5 : 'a5 typ)
-    (a6 : 'a6 typ)
-    (a7 : 'a7 typ)
-    (a8 : 'a8 typ)
-    (a9 : 'a9 typ)
-    (a10 : 'a10 typ)
-    (a11 : 'a11 typ)
-    (a12 : 'a12 typ) : ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7 * 'a8 * 'a9 * 'a10 * 'a11 * 'a12) tup =
+    (t1 : 'a1 typ)
+    (t2 : 'a2 typ)
+    (t3 : 'a3 typ)
+    (t4 : 'a4 typ)
+    (t5 : 'a5 typ)
+    (t6 : 'a6 typ)
+    (t7 : 'a7 typ)
+    (t8 : 'a8 typ)
+    (t9 : 'a9 typ)
+    (t10 : 'a10 typ)
+    (t11 : 'a11 typ)
+    (t12 : 'a12 typ) : ('a1 * 'a2 * 'a3 * 'a4 * 'a5 * 'a6 * 'a7 * 'a8 * 'a9 * 'a10 * 'a11 * 'a12) tup =
   map_tuple
     ~encode:(fun (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12) ->
       (x1, (x2, (x3, (x4, (x5, (x6, (x7, (x8, (x9, (x10, (x11, (x12, ())))))))))))) )
     ~decode:(fun (x1, (x2, (x3, (x4, (x5, (x6, (x7, (x8, (x9, (x10, (x11, (x12, ())))))))))))) ->
       (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12) )
-    (a1 @: a2 @: a3 @: a4 @: a5 @: a6 @: a7 @: a8 @: a9 @: a10 @: a11 @: a12 @: nil)
+    (t1 @: t2 @: t3 @: t4 @: t5 @: t6 @: t7 @: t8 @: t9 @: t10 @: t11 @: t12 @: nil)
 
 let unit : unit typ = {(tuple nil) with name = "unit"}
 
-let option ~(equal : 'a -> 'a -> bool) ~(empty : 'a) (typ : 'a typ) : 'a option typ =
+let option ~(equal : 'a -> 'a -> bool) ~(empty : 'a) (ty : 'a typ) : 'a option typ =
   map
-    ~name:("Option<" ^ typ.name ^ ">")
+    ~name:("Option<" ^ ty.name ^ ">")
     ~encode:(function None -> empty | Some v -> v)
     ~decode:(fun v -> Ok (if equal empty v then None else Some v))
-    typ
+    ty
 
 (* The Solidity ABI treats addresses as integers in that they are right-aligned. Defined outside [Address]
    because [Chain.Ethereum.Address] has its own [map]. *)
