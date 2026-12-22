@@ -154,7 +154,6 @@ module Blake3 = struct
     lor (Char.code bs.[i + 2] lsl 16)
     lor (Char.code bs.[i + 3] lsl 24)
 
-  let words_of_b32 (bs : B32.t) = Array.init 8 (fun i -> word32_at (B32.to_bytes bs) (4 * i))
   let b32_of_words (ws : int iarray) =
     B32.init (fun i -> Char.chr ((Iarray.get ws (i / 4) lsr (8 * (i mod 4))) land 0xFF))
 
@@ -163,71 +162,210 @@ module Blake3 = struct
 
   let iv = b32_of_words iv_words
 
-  let msg_permutation = [|2; 6; 3; 10; 7; 0; 4; 13; 1; 11; 12; 5; 9; 14; 15; 8|]
+  let rotr32 x (n : int) = ((x lsr n) lor (x lsl (32 - n))) land mask32
 
-  let rotr32 x (n : int) = (x lsr n) lor (x lsl (32 - n)) land mask32
+  (* Pure functional mixing function G over 4 state words and 2 message words. *)
+  let g a b c d x y =
+    let a = (a + b + x) land mask32 in
+    let d = rotr32 (d lxor a) 16 in
+    let c = (c + d) land mask32 in
+    let b = rotr32 (b lxor c) 12 in
+    let a = (a + b + y) land mask32 in
+    let d = rotr32 (d lxor a) 8 in
+    let c = (c + d) land mask32 in
+    let b = rotr32 (b lxor c) 7 in
+    (a, b, c, d)
 
-  (* The mixing function, G, which mixes either a column or a diagonal. *)
-  let g v a b c d x y =
-    v.(a) <- (v.(a) + v.(b) + x) land mask32 ;
-    v.(d) <- rotr32 (v.(d) lxor v.(a)) 16 ;
-    v.(c) <- (v.(c) + v.(d)) land mask32 ;
-    v.(b) <- rotr32 (v.(b) lxor v.(c)) 12 ;
-    v.(a) <- (v.(a) + v.(b) + y) land mask32 ;
-    v.(d) <- rotr32 (v.(d) lxor v.(a)) 8 ;
-    v.(c) <- (v.(c) + v.(d)) land mask32 ;
-    v.(b) <- rotr32 (v.(b) lxor v.(c)) 7
-
-  let round v m =
+  let round
+      (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15)
+      (m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15) =
     (* Mix the columns. *)
-    g v 0 4 8 12 m.(0) m.(1) ;
-    g v 1 5 9 13 m.(2) m.(3) ;
-    g v 2 6 10 14 m.(4) m.(5) ;
-    g v 3 7 11 15 m.(6) m.(7) ;
+    let v0, v4, v8, v12 = g v0 v4 v8 v12 m0 m1 in
+    let v1, v5, v9, v13 = g v1 v5 v9 v13 m2 m3 in
+    let v2, v6, v10, v14 = g v2 v6 v10 v14 m4 m5 in
+    let v3, v7, v11, v15 = g v3 v7 v11 v15 m6 m7 in
     (* Mix the diagonals. *)
-    g v 0 5 10 15 m.(8) m.(9) ;
-    g v 1 6 11 12 m.(10) m.(11) ;
-    g v 2 7 8 13 m.(12) m.(13) ;
-    g v 3 4 9 14 m.(14) m.(15)
+    let v0, v5, v10, v15 = g v0 v5 v10 v15 m8 m9 in
+    let v1, v6, v11, v12 = g v1 v6 v11 v12 m10 m11 in
+    let v2, v7, v8, v13 = g v2 v7 v8 v13 m12 m13 in
+    let v3, v4, v9, v14 = g v3 v4 v9 v14 m14 m15 in
+    (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15)
 
-  (** BLAKE3 compression function. *)
+  let permute (m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15) =
+    (m2, m6, m3, m10, m7, m0, m4, m13, m1, m11, m12, m5, m9, m14, m15, m8)
+
+  (** Pure functional BLAKE3 compression function. *)
   let compress (cv : B32.t) (block : Bytes.t) ~(counter : int) ~(block_len : int) ~(flags : int) : B32.t =
     assert (Bytes.length block = 64) ;
-    let m = ref (Array.init 16 (fun i -> word32_at block (4 * i))) in
-    let v =
-      Array.append (words_of_b32 cv)
-        [| Iarray.get iv_words 0
-         ; Iarray.get iv_words 1
-         ; Iarray.get iv_words 2
-         ; Iarray.get iv_words 3
-         ; counter land mask32
-         ; (counter lsr 32) land mask32
-         ; block_len
-         ; flags |]
+    let cv_bytes = B32.to_bytes cv in
+    let m0 =
+      ( word32_at block 0
+      , word32_at block 4
+      , word32_at block 8
+      , word32_at block 12
+      , word32_at block 16
+      , word32_at block 20
+      , word32_at block 24
+      , word32_at block 28
+      , word32_at block 32
+      , word32_at block 36
+      , word32_at block 40
+      , word32_at block 44
+      , word32_at block 48
+      , word32_at block 52
+      , word32_at block 56
+      , word32_at block 60 )
     in
-    for round_number = 0 to 6 do
-      round v !m ;
-      if round_number < 6 then m := Array.init 16 (fun i -> !m.(msg_permutation.(i)))
-    done ;
-    b32_of_words (Iarray.init 8 (fun i -> v.(i) lxor v.(i + 8)))
+    let v =
+      ( word32_at cv_bytes 0
+      , word32_at cv_bytes 4
+      , word32_at cv_bytes 8
+      , word32_at cv_bytes 12
+      , word32_at cv_bytes 16
+      , word32_at cv_bytes 20
+      , word32_at cv_bytes 24
+      , word32_at cv_bytes 28
+      , Iarray.get iv_words 0
+      , Iarray.get iv_words 1
+      , Iarray.get iv_words 2
+      , Iarray.get iv_words 3
+      , counter land mask32
+      , (counter lsr 32) land mask32
+      , block_len
+      , flags )
+    in
+    let v = round v m0 in
+    let m1 = permute m0 in
+    let v = round v m1 in
+    let m2 = permute m1 in
+    let v = round v m2 in
+    let m3 = permute m2 in
+    let v = round v m3 in
+    let m4 = permute m3 in
+    let v = round v m4 in
+    let m5 = permute m4 in
+    let v = round v m5 in
+    let m6 = permute m5 in
+    let v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 = round v m6 in
+    b32_of_words
+      (Iarray.of_list
+         [ v0 lxor v8
+         ; v1 lxor v9
+         ; v2 lxor v10
+         ; v3 lxor v11
+         ; v4 lxor v12
+         ; v5 lxor v13
+         ; v6 lxor v14
+         ; v7 lxor v15 ] )
 
   (* Hash [input] as a single root chunk keyed by [key]: chunk counter and output counter are both zero,
      and the final block carries the [root] flag. *)
   let hash_single_chunk ~(key : B32.t) ~(base_flags : int) (input : Bytes.t) : B32.t =
     assert (Bytes.length input <= 1024) ;
     let number_of_blocks = max 1 ((Bytes.length input + 63) / 64) in
-    let rec go cv i =
-      let last = i = number_of_blocks - 1 in
-      let block = Bytes.sub_with_zero_padding input (i * 64) 64 in
-      let block_len = if last then Bytes.length input - (i * 64) else 64 in
-      let flags =
-        base_flags lor (if i = 0 then chunk_start else 0) lor if last then chunk_end lor root else 0
-      in
-      let cv = compress cv block ~counter:0 ~block_len ~flags in
-      if last then cv else go cv (i + 1)
-    in
-    go key 0
+    List.init number_of_blocks Fun.id
+    |> List.fold_left
+         (fun cv i ->
+           let last = i = number_of_blocks - 1 in
+           let block = Bytes.sub_with_zero_padding input (i * 64) 64 in
+           let block_len = if last then Bytes.length input - (i * 64) else 64 in
+           let flags =
+             base_flags
+             lor (if i = 0 then chunk_start else 0)
+             lor if last then chunk_end lor root else 0
+           in
+           compress cv block ~counter:0 ~block_len ~flags )
+         key
 
   (** BLAKE3 of [input] in the basic unkeyed hash mode. *)
   let hash (input : Bytes.t) : B32.t = hash_single_chunk ~key:iv ~base_flags:0 input
+end
+
+module Secp = struct
+  open Libsecp256k1.External
+  type sk = Key.secret Key.t
+  type pk = Key.public Key.t
+  type signature = Sign.plain Sign.t
+
+  let sk_of_bytes (sk : B32.t) : sk option =
+    Result.to_option (Key.read_sk context (Bigstring.of_string (B32.to_bytes sk)))
+  let sk_to_bytes (sk : sk) : B32.t =
+    Bigstring.to_string (Key.to_bytes context ~compress:false sk) |> B32.of_bytes_exn
+
+  let pk_of_bytes (pk : B33.t) : pk option =
+    Result.to_option (Key.read_pk context (Bigstring.of_string (B33.to_bytes pk)))
+  let pk_to_bytes (pk : pk) : B33.t =
+    Bigstring.to_string (Key.to_bytes context ~compress:true pk) |> B33.of_bytes_exn
+
+  let signature_of_bytes (signature : B64.t) : signature option =
+    B64.to_bytes signature |> Bigstring.of_string |> Sign.read context |> Result.to_option
+  let signature_to_bytes (signature : signature) : Bytes.t =
+    Bigstring.to_string (Sign.to_bytes context signature)
+
+  (* msg must be 1024 bytes or less, as we use Blake3.hash which hashes a single chunk. *)
+  let sign (sk : sk) (msg : Bytes.t) : signature =
+    let digest = Bigstring.of_string (B32.to_bytes (Blake3.hash msg)) in
+    Sign.sign_exn context ~sk digest
+
+  (* msg must be 1024 bytes or less, as we use Blake3.hash which hashes a single chunk. *)
+  let verify (pk : pk) ~(msg : Bytes.t) ~(signature : signature) : bool =
+    let digest = Bigstring.of_string (B32.to_bytes (Blake3.hash msg)) in
+    Sign.verify_exn context ~pk ~msg:digest ~signature
+
+  let gen_keypair (secret : B32.t) : pk * sk =
+    let sk = Key.read_sk_exn context (Bigstring.of_string (B32.to_bytes secret)) in
+    let pk = Key.neuterize_exn context sk in
+    (pk, sk)
+
+  let address_of_pubkey (pk : pk) : B20.t =
+    let uncompressed = Key.to_bytes ~compress:false context pk in
+    let public_key = Bytes.init 64 (fun i -> Bigstring.get uncompressed (i + 1)) in
+    B20.of_bytes32_truncating (keccak_256 public_key)
+end
+
+module Bls = struct
+  open Bls12_381_signature
+  type nonrec sk = sk
+  type pk = MinPk.pk
+  type signature = MinPk.signature
+
+  let sk_of_bytes (sk : B32.t) : sk option = sk_of_bytes_opt (Bytes.to_bytes (B32.to_bytes sk))
+  let sk_to_bytes (sk : sk) : B32.t = sk_to_bytes sk |> Stdlib.Bytes.to_string |> B32.of_bytes_exn
+
+  (* The representation for G1/G2 infinity. This is the byte 0xc0 (compression and infinity flags) followed
+     by zeros. *)
+  let pk_infinity = B48.init (fun i -> if i = 0 then '\xc0' else '\x00')
+  let sig_infinity = B96.init (fun i -> if i = 0 then '\xc0' else '\x00')
+
+  let pk_of_bytes (pk : B48.t) : pk option =
+    (* The point at infinity is rejected. *)
+    if B48.(pk = pk_infinity) then None else MinPk.pk_of_bytes_opt (Bytes.to_bytes (B48.to_bytes pk))
+  let pk_to_bytes (pk : pk) : B48.t = MinPk.pk_to_bytes pk |> Stdlib.Bytes.to_string |> B48.of_bytes_exn
+
+  let signature_of_bytes (signature : B96.t) : signature option =
+    (* The point at infinity is rejected. *)
+    if B96.(signature = sig_infinity) then None
+    else MinPk.signature_of_bytes_opt (Bytes.to_bytes (B96.to_bytes signature))
+  let signature_to_bytes (signature : signature) : Bytes.t =
+    MinPk.signature_to_bytes signature |> Stdlib.Bytes.to_string
+
+  let sign (sk : sk) (msg : Bytes.t) : signature =
+    let msg = Bytes.to_bytes msg in
+    MinPk.Pop.sign sk msg
+
+  let verify (pk : pk) ~(msg : Bytes.t) ~(signature : signature) : bool =
+    let msg = Bytes.to_bytes msg in
+    MinPk.Pop.verify pk msg signature
+
+  let gen_keypair (secret : B32.t) : pk * sk =
+    let sk = generate_sk (Bytes.to_bytes (B32.to_bytes secret)) in
+    let pk = MinPk.derive_pk sk in
+    (pk, sk)
+
+  let address_of_pubkey (pk : pk) : B20.t =
+    Bls12_381.G1.of_compressed_bytes_exn (MinPk.pk_to_bytes pk)
+    |> Bls12_381.G1.to_bytes
+    |> Stdlib.Bytes.to_string
+    |> keccak_256
+    |> B20.of_bytes32_truncating
 end
