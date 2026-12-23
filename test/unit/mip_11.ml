@@ -338,11 +338,13 @@ let test_block_level_priority_fee_routing () =
       ; withdrawals = [] }
   in
   let ws' = expect_ok ~err_kind:execution_error (Exec.process_block ~verify:false ws block) in
-  check u256 "beneficiary gets 0 under MIP-11" U256.zero (ws_balance beneficiary_addr ws') ;
-  check u256 "dist address drained at epilogue" U256.zero (ws_balance priority_fee_dist_address ws') ;
-  check u256 "staking credited with priority fee" U256.(staking_before + expected_fee) (ws_balance staking_address ws') ;
+  check u256 "beneficiary gets priority fee on MONAD_TEN (MIP-11 inactive)" expected_fee
+    (ws_balance beneficiary_addr ws') ;
+  check u256 "dist address untouched on MONAD_TEN" U256.zero (ws_balance priority_fee_dist_address ws') ;
+  check u256 "staking balance unchanged by user tx priority fee" staking_before
+    (ws_balance staking_address ws') ;
   let rewards, _ = pull_delegator_rewards ~val_id ~delegator:auth ws' in
-  check u256 "proposer delegator receives full priority fee" expected_fee rewards
+  check u256 "proposer delegator receives 0 priority fee on MONAD_TEN" U256.zero rewards
 
 let test_chain_id_guard_before_sender_recovery () =
   let wrong_chain = Uint.(Params.chain_id + one) in

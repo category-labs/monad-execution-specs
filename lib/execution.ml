@@ -493,13 +493,14 @@ struct
     (* YP (89) *)
     let tx_gas_used = Transaction.gas_limit tx in
 
-    (* Transfer priority fees.
-       MIP-11 (active on MONAD_TEN and MONAD_NEXT): collect priority fees into
-       [Staking.priority_fee_dist_address] for end-of-block distribution to stakers. *)
+    (* Transfer miner fees. *)
+    (* YP (83), YP (85) (YP (84) does not apply as Monad does not refund gas). *)
+    (* MIP-11 is inactive on MONAD_TEN (C++ MonadTraits::mip_11_active() == false). *)
     let priority_fee_per_gas = Gas.(effective_gas_price - header.base_fee_per_gas) in
     let transaction_fee = U256.of_uint_exn Gas.(tx_gas_used * priority_fee_per_gas) in
     let block_state =
-      {block_state with world_state = Staking.collect_priority_fee transaction_fee block_state.world_state}
+      block_state.^$(BlockState.account header.beneficiary |-- Account.balance) <-
+        (fun balance -> U256.(balance + transaction_fee))
     in
 
     (* Destroy deleted accounts. *)
@@ -851,8 +852,8 @@ struct
     (* YP (180) *)
     let block_state = List.fold_left process_withdrawal block_state block.withdrawals in
 
-    (* MIP-11: Distribute collected priority fees to stakers (active on MONAD_TEN and MONAD_NEXT). *)
-    let$ block_state = distribute_priority_fees block_state in
+    (* MIP-11 priority fee distribution is inactive on MONAD_TEN
+       (matches C++ execute_block.cpp where mip_11_active() == false). *)
 
     (* Compute roots and add the finalized block to the blockchain. *)
     let finalized_block = BlockState.finalize_current_block block_state in
