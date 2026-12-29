@@ -137,7 +137,7 @@ struct
 
   let monad_precompiles : monad_precompile Address.Map.t =
     let module Reserve_balance_introspection = Reserve_balance_introspection.Make (Revision) in
-    Address.Map.of_list [Reserve_balance_introspection.(address, precompile)]
+    Address.Map.of_list [Staking.(address, precompile); Reserve_balance_introspection.(address, precompile)]
 
   (* π in YP (142). *)
   let precompile_addresses : Address.Set.t =
@@ -170,8 +170,9 @@ struct
       | None -> None )
 
   (* Monad allows for privileged system transactions to call into special endpoints of certain precompiles.
-     Currently there are none. *)
-  let syscall_endpoints : precompile Address.Map.t = Address.Map.empty
+     Currently this is only the staking precompile. *)
+  let syscall_endpoints : precompile Address.Map.t =
+    Address.Map.of_list [(Staking.staking_address, Staking.staking_syscalls)]
 
   let syscall_endpoint_addresses : Address.Set.t =
     Address.Map.to_seq syscall_endpoints |> Seq.map (fun (addr, _endpoint) -> addr) |> Address.Set.of_seq

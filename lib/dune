@@ -18,6 +18,7 @@
   lens
   digestif
   secp256k1-internal
+  bls12-381-signature
   yojson
   ppx_deriving_yojson.runtime)
  (flags
