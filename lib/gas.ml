@@ -153,8 +153,24 @@ let cold_account_access_cost = ~$10_100
 
 let warm_access_cost = ~$100
 
+(* MIP-20. *)
+let mip20_cold_account_access_cost = ~$4_000
+let code_load_base_cost = ~$4_500
+let code_load_page_cost = ~$150
+
+(** Code is loaded in pages of [code_page_size] bytes, the size of a database page (see MIP-8). *)
+let code_page_size = ~$4096
+
 (* YP (329) *)
 let account_access_cost = function `Warm -> warm_access_cost | `Cold -> cold_account_access_cost
+
+(** MIP-20 [G_code]: the cost of loading cold code of [code_size] bytes. *)
+let code_load_cost ~(code_size : Uint.t) =
+  let pages = Uint.((code_size + code_page_size - ~$1) / code_page_size) in
+  code_load_base_cost + (code_load_page_cost * pages)
+
+(** MIP-20: the cost of loading code of [code_size] bytes, given whether its hash is already in A_c. *)
+let code_load_access_cost ~code_size = function `Warm -> zero | `Cold -> code_load_cost ~code_size
 
 let memory_cost (active_memory_words : Uint.t) = Uint.(active_memory_words / ~$2)
 

@@ -236,7 +236,7 @@ module TransactionState = struct
     ; written_pages : StorageKey.Set.t
           (** MIP-8: the storage pages that have already been written to in the current transaction. *)
     ; page_growth : PageGrowth.t StorageKey.Map.t  (** MIP-8: the state growth counters of written pages. *)
-    }
+    ; accessed_code_hashes : B32.Set.t  (** A_c, MIP-20 *) }
   [@@deriving lens {submodule = true; prefix = true}]
 
   include TLens
@@ -260,7 +260,8 @@ module TransactionState = struct
     ; accessed_addresses = Address.Set.empty
     ; accessed_keys = StorageKey.Set.empty
     ; written_pages = StorageKey.Set.empty
-    ; page_growth = StorageKey.Map.empty }
+    ; page_growth = StorageKey.Map.empty
+    ; accessed_code_hashes = B32.Set.empty }
 
   let make (block_state : BlockState.t) (sender : Address.t) tx =
     let tx_gas_price =

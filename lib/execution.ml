@@ -668,7 +668,8 @@ struct
           ; accessed_addresses = Address.Set.empty
           ; accessed_keys = StorageKey.Set.empty
           ; written_pages = StorageKey.Set.empty
-          ; page_growth = StorageKey.Map.empty }
+          ; page_growth = StorageKey.Map.empty
+          ; accessed_code_hashes = B32.Set.empty }
       in
       let result, transaction_state = Host.call message transaction_state in
       assert (Evmc.Result.StatusCode.is_success result.status_code) ;

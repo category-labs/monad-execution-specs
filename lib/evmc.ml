@@ -285,6 +285,12 @@ module type HOST = sig
       {{:https://evmc.ethereum.org/group__EVMC.html#ga8eb6233115c660f8d779eb9b132e93c5}evmc_access_storage_fn}.
    *)
 
+  val access_code : B32.t -> t -> [`Warm | `Cold] * t
+  (** [access_code hash] adds the code hash [hash] to the set of warm code hashes (A_c) of the current
+      transaction, and returns [`Warm] if the hash was already in the set or [`Cold] otherwise. This set is
+      introduced by {{:https://github.com/monad-crypto/MIPs/blob/main/MIPs/MIP-20.md}MIP-20} and has no
+      equivalent in EVMC. *)
+
   val get_transient_storage : Address.t -> B32.t -> t -> B32.t * t
   (** [get_transient_storage addr key] returns the value at the transient storage key [key] for the account at
       [addr]. If the account does not exist or the transient storage key has not been written to during this

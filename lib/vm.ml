@@ -310,6 +310,10 @@ struct
               (B32.to_short_hex_string key) ) ;
         lift (Base.access_storage addr key)
 
+      let access_code hash =
+        host_trace (fun () -> Format.sprintf "access_code %s" (B32.to_short_hex_string hash)) ;
+        lift (Base.access_code hash)
+
       let get_code_size addr =
         host_trace (fun () -> Format.sprintf "get_code_size %s" (Address.to_short_hex_string addr)) ;
         lift (Base.get_code_size addr)
@@ -378,6 +382,32 @@ struct
    fun s ->
     (* YP (155), YP (156), YP (158), disjunct 1, YP (168) *)
     if Gas.(s.gas < amount) then (Error Out_of_gas, s) else (Ok (), {s with gas = Gas.(s.gas - amount)})
+
+  (** MIP-20 reprices [COLD_ACCOUNT_ACCESS_COST] to cover only the account access and code size lookup. *)
+  let cold_account_access_cost =
+    match Params.revision with
+    | `Ten -> Gas.cold_account_access_cost
+    | `Next -> Gas.mip20_cold_account_access_cost
+
+  (* YP (329) *)
+  let account_access_cost = function `Warm -> Gas.warm_access_cost | `Cold -> cold_account_access_cost
+
+  (** MIP-20: [code_load_gas ~loads addr] returns [G_code] for loading the code of [addr], and adds its code
+      hash to the warm code set A_c. [loads code_size] decides whether the operation actually loads the code
+      (see EXTCODECOPY). Empty code is never loaded.
+      The hash is warmed before [G_code] is spent. This is equivalent to the MIP's ordering, as failing to pay
+      [G_code] halts the current frame exceptionally, which rolls back A_c. *)
+  let code_load_gas ?(loads = fun _ -> true) (addr : Address.t) : Gas.t M.t =
+    match Params.revision with
+    | `Ten -> return Gas.zero
+    | `Next ->
+        let$ code_size = Gas.of_uint64 <$> HostAPI.get_code_size addr in
+        if Gas.(code_size = zero) || not (loads code_size) then return Gas.zero
+        else
+          let$ code_hash = HostAPI.get_code_hash addr in
+          (* An account with non-empty code always exists. *)
+          let code_hash = Option.get code_hash in
+          Gas.code_load_access_cost ~code_size <$> HostAPI.access_code code_hash
 
   let push (x : U256.t) : unit M.t =
    fun s ->
@@ -941,7 +971,7 @@ struct
       let$ address = Address.of_u256_truncating <$> pop in
 
       (* Gas *)
-      let$ access_gas = Gas.account_access_cost <$> HostAPI.access_account address in
+      let$ access_gas = account_access_cost <$> HostAPI.access_account address in
       let$ () = spend access_gas in
 
       (* Operation *)
@@ -1008,7 +1038,7 @@ struct
       let$ address = Address.of_u256_truncating <$> pop in
 
       (* Gas *)
-      let$ access_gas = Gas.account_access_cost <$> HostAPI.access_account address in
+      let$ access_gas = account_access_cost <$> HostAPI.access_account address in
       let$ () = spend access_gas in
 
       (* Operation *)
@@ -1024,10 +1054,18 @@ struct
       let$ dst_start, src_start, size_bytes = pop3 in
 
       (* Gas *)
-      let$ access_gas = Gas.account_access_cost <$> HostAPI.access_account address in
+      let$ access_gas = account_access_cost <$> HostAPI.access_account address in
+      (* MIP-20: EXTCODECOPY does not follow delegation indicators, and only loads code if it copies at least
+         one byte of it. *)
+      let$ code_load_gas =
+        code_load_gas address ~loads:(fun code_size ->
+            U256.(size_bytes <> zero && src_start < of_uint_exn code_size) )
+      in
       let n_words = U256.(to_uint (bytes_to_whole_words size_bytes)) in
       let$ memory_extension_gas = extend_memory_to ~start:dst_start ~size_bytes in
-      let$ () = spend Gas.((n_words * copy_cost_per_word) + memory_extension_gas + access_gas) in
+      let$ () =
+        spend Gas.((n_words * copy_cost_per_word) + memory_extension_gas + access_gas + code_load_gas)
+      in
 
       (* Operation *)
       let$ size, block =
@@ -1054,7 +1092,7 @@ struct
       let$ address = Address.of_u256_truncating <$> pop in
 
       (* Gas *)
-      let$ access_gas = Gas.account_access_cost <$> HostAPI.access_account address in
+      let$ access_gas = account_access_cost <$> HostAPI.access_account address in
       let$ () = spend access_gas in
 
       (* Operation *)
@@ -1546,7 +1584,7 @@ struct
       match Delegation.get_delegated_address code with
       | None -> return (Direct {code})
       | Some code_address ->
-          let$ delegation_access_gas = Gas.account_access_cost <$> HostAPI.access_account code_address in
+          let$ delegation_access_gas = account_access_cost <$> HostAPI.access_account code_address in
           return (Delegated {code_address; delegation_access_gas})
 
     let generic_create_impl
@@ -1647,13 +1685,17 @@ struct
       let$ output_memory_extension_gas = extend_memory_to ~start:output_start ~size_bytes:output_size in
       let memory_extension_gas = Gas.(input_memory_extension_gas + output_memory_extension_gas) in
 
-      let$ access_gas = Gas.account_access_cost <$> HostAPI.access_account code_address in
+      let$ access_gas = account_access_cost <$> HostAPI.access_account code_address in
       let$ delegation = access_delegation code_address in
-      let access_gas =
+      let access_gas, loaded_address =
         match delegation with
-        | Direct _delegation -> access_gas
-        | Delegated {delegation_access_gas; _} -> Gas.(access_gas + delegation_access_gas)
+        | Direct _delegation -> (access_gas, code_address)
+        | Delegated {delegation_access_gas; code_address} ->
+            (Gas.(access_gas + delegation_access_gas), code_address)
       in
+      (* MIP-20: G_code is charged before the 63/64 rule is applied to the forwarded gas. *)
+      let$ code_load_gas = code_load_gas loaded_address in
+      let access_gas = Gas.(access_gas + code_load_gas) in
 
       let transfer_value = Evmc.Message.CallKind.(kind <> DelegateCall) && U256.(value <> zero) in
 
@@ -1868,7 +1910,7 @@ struct
       let$ access = HostAPI.access_account beneficiary in
       (* Unlike in most other cases, the access cost for selfdestruct with a warm beneficiary is zero, rather
        than Gas.warm_access_cost, see C_selfdestruct in YP. *)
-      let access_gas = match access with `Cold -> Gas.cold_account_access_cost | `Warm -> Gas.zero in
+      let access_gas = match access with `Cold -> cold_account_access_cost | `Warm -> Gas.zero in
       let$ self_balance = HostAPI.get_balance self in
       let$ beneficiary_exists = HostAPI.account_exists beneficiary in
       let new_account_gas =

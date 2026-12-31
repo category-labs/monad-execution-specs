@@ -102,6 +102,30 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
 
   let touch_account addr = M.update_field accessed_addresses (Address.Set.add addr)
 
+  (** {!Evmc.HOST.access_code} *)
+  let access_code hash : [`Warm | `Cold] t =
+    let$ accessed = !accessed_code_hashes in
+    if B32.Set.mem hash accessed then return `Warm
+    else
+      let$ () = update_field accessed_code_hashes (B32.Set.add hash) in
+      return `Cold
+
+  (** MIP-20: charge [G_code] for loading the code of a transaction's [to] address (or its delegation target),
+      before execution begins. Calls from the VM have already paid for the code load, so only messages
+      [from_tx] are charged. Fails with [Out_of_gas] if the remaining gas does not cover the code load. *)
+  let charge_tx_code_load ~from_tx (msg : Evmc.Message.t) (code : Bytes.t) :
+      (Evmc.Message.t, Evmc.Result.StatusCode.t) result t =
+    match (ChainParams.revision, from_tx) with
+    | `Ten, _ | `Next, None -> return (Ok msg)
+    | `Next, Some _ ->
+        if Bytes.(code = empty) then return (Ok msg)
+        else
+          let code_size = Uint.of_int (Bytes.length code) in
+          let$ load_gas = Gas.code_load_access_cost ~code_size <$> access_code (Crypto.keccak_256 code) in
+          let msg_gas = Gas.of_uint64 msg.gas in
+          if Gas.(msg_gas < load_gas) then return (Error Evmc.Result.StatusCode.Out_of_gas)
+          else return (Ok {msg with gas = Gas.(to_uint64 (msg_gas - load_gas))})
+
   let touch_storage addr key =
     M.(
       let$ () = touch_account addr in
@@ -126,10 +150,14 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
             return (delegated_addr, delegated_code)
         | _ -> return (msg.code_address, account_code)
       in
-      (* YP (131), YP (140). *)
-      match Precompiles.try_precompile msg code_address with
-      | Some action -> action
-      | None -> Vm.execute msg code
+      let$ msg = charge_tx_code_load ~from_tx msg code in
+      match msg with
+      | Error status_code -> return (Evmc.Result.failure status_code)
+      | Ok msg -> (
+        (* YP (131), YP (140). *)
+        match Precompiles.try_precompile msg code_address with
+        | Some action -> action
+        | None -> Vm.execute msg code )
     else return Evmc.Result.(failure StatusCode.Insufficient_balance)
 
   let process_syscall (msg : Evmc.Message.t) : Evmc.Result.t TransactionState.M.t =
@@ -207,6 +235,12 @@ module Make (ChainParams : Chain.Monad.PARAMS) (Vm : Evmc.Vm(TransactionState).S
               let gas_left = Gas.(to_uint64 (of_uint64 result.gas_left - contract_code_gas)) in
               (* YP (115), success case. The failure case is covered by the caller. *)
               let$ () = account create_address |-- code := contract_code in
+              (* MIP-20: the deployed code is warm, as the creator already has it. *)
+              let$ () =
+                match ChainParams.revision with
+                | `Ten -> return ()
+                | `Next -> ignore <$> access_code (Crypto.keccak_256 contract_code)
+              in
               return {result with create_address; gas_left} )
       | _ ->
           (* YP (118), disjunct 2 *)
